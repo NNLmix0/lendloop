@@ -49,7 +49,7 @@ services:
         condition: service_healthy
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:2.49.9
+    image: docker.n8n.io/n8nio/n8n:2.49.9@sha256:ad0b4e4601b7bdc1bcf21aa19532001536e6db37410854a5bd8558351f08eeea
     ports:
       - "127.0.0.1:5678:5678"
     environment:
@@ -89,7 +89,7 @@ services:
 
   # Local SMTP sink: n8n sends real emails here, you read them at :8025.
   mailpit:
-    image: axllent/mailpit:v1.34.1
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
     ports:
       - "127.0.0.1:8025:8025" # web UI + API
       - "127.0.0.1:1025:1025" # SMTP

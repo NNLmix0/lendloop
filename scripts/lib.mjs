@@ -16,7 +16,7 @@ export function convex(args, opts = {}) {
 }
 
 export function run(cmd, opts = {}) {
-  if (!opts.quiet) console.log(`$ ${opts.display ?? cmd}`);
+  if (!opts.quiet) console.log(`$ ${cmd}`);
   return execSync(cmd, { stdio: opts.capture ? "pipe" : "inherit", encoding: "utf8", env: { ...process.env, MSYS_NO_PATHCONV: "1" } });
 }
 

@@ -65,7 +65,8 @@ convexEnvSet("LENDLOOP_N8N_TO_CONVEX_SECRET", dockerEnv.LENDLOOP_N8N_TO_CONVEX_S
 convexEnvSet("N8N_REQUEST_WEBHOOK_URL", "http://n8n:5678/webhook/lendloop-request-events");
 convexEnvSet("APP_URL", dockerEnv.LENDLOOP_APP_URL || "http://localhost:3000");
 const issuer = appEnv.CLERK_JWT_ISSUER_DOMAIN;
-convexEnvSet("CLERK_JWT_ISSUER_DOMAIN", issuer || "https://set-me.clerk.accounts.dev");
+// Until Clerk is configured, an unresolvable issuer: no token can validate against it.
+convexEnvSet("CLERK_JWT_ISSUER_DOMAIN", issuer || "https://issuer.invalid");
 
 step("6/7 Deploying Convex functions");
 run("pnpm exec convex dev --once");
@@ -80,7 +81,7 @@ console.log(`
 Done.
   App (after \`pnpm dev\`)  http://localhost:3000
   Convex dashboard        http://localhost:6791  (admin key is in .env.local)
-  n8n                     http://localhost:5678
+  n8n                     http://localhost:5678  (create the owner account on first visit)
   Mailpit (all emails)    http://localhost:8025
 ${
   missingClerk.length
