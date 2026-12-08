@@ -1,0 +1,64 @@
+{
+  "name": "lendloop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Neighbourhood tool lending: Next.js + Clerk + Convex, with n8n automations (signed webhooks, daily overdue reminders).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NNLmix0/lendloop.git"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p convex",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bootstrap": "node scripts/bootstrap.mjs",
+    "convex:dev": "convex dev",
+    "n8n:setup": "node scripts/n8n-setup.mjs",
+    "n8n:export": "node scripts/n8n-export.mjs",
+    "seed": "node scripts/seed.mjs",
+    "set-role": "node scripts/set-role.mjs",
+    "overdue-loan": "node scripts/overdue-loan.mjs",
+    "reminders:run": "node scripts/reminders-run.mjs",
+    "signin-link": "node scripts/signin-link.mjs"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^7.12.3",
+    "@convex-dev/rate-limiter": "^0.4.3",
+    "convex": "^1.51.1",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sonner": "^2.0.8"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "convex-test": "^0.0.76",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "packageManager": "pnpm@10.4.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "sharp",
+      "unrs-resolver"
+    ]
+  }
+}
