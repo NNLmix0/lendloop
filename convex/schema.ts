@@ -62,6 +62,8 @@ export default defineSchema({
   // What the automation did for a request: webhook notifications (Convex -> n8n)
   // and overdue reminders (written back by n8n). `dedupeKey` makes every write
   // idempotent: one row per (request, event) or (loan, reminder day).
+  // `claimId` is the n8n run that claimed a reminder, so a retried claim call
+  // from the same run gets the same loans back.
   automationEvents: defineTable({
     requestId: v.id("requests"),
     kind: automationKind,
@@ -71,8 +73,10 @@ export default defineSchema({
     attempts: v.number(),
     dedupeKey: v.string(),
     detail: v.optional(v.string()),
+    claimId: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index("by_request", ["requestId"])
-    .index("by_dedupeKey", ["dedupeKey"]),
+    .index("by_dedupeKey", ["dedupeKey"])
+    .index("by_status_updatedAt", ["status", "updatedAt"]),
 });

@@ -45,7 +45,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// Signs the claim call to Convex with the n8n -> Convex secret (see convex/lib/hmac.ts).\n// The body is empty: Convex picks the run date and marks every returned loan as\n// \"sending\", so an overlapping run can't email the same borrower again.\nconst crypto = require('crypto');\nconst PATH = '/automation/reminders/claim';\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto\n  .createHmac('sha256', $env.LENDLOOP_N8N_TO_CONVEX_SECRET)\n  .update(timestamp + '.POST.' + PATH + '.')\n  .digest('hex');\nreturn [{ json: { url: $env.LENDLOOP_CONVEX_SITE_URL + PATH, timestamp, signature } }];"
+        "jsCode": "// Signs the claim call to Convex with the n8n -> Convex secret (see convex/lib/hmac.ts).\n// Convex picks the run date and marks every returned loan as \"sending\", so an\n// overlapping run can't email the same borrower again. The body names this\n// execution, so if the HTTP node retries after a lost response, Convex hands\n// this run the same loans instead of an empty list.\nconst crypto = require('crypto');\nconst PATH = '/automation/reminders/claim';\nconst body = JSON.stringify({ runId: 'n8n-' + $execution.id });\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto\n  .createHmac('sha256', $env.LENDLOOP_N8N_TO_CONVEX_SECRET)\n  .update(timestamp + '.POST.' + PATH + '.' + body)\n  .digest('hex');\nreturn [{ json: { url: $env.LENDLOOP_CONVEX_SITE_URL + PATH, body, timestamp, signature } }];"
       }
     },
     {
@@ -73,6 +73,10 @@
             }
           ]
         },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
         "options": {
           "timeout": 10000
         }
@@ -91,7 +95,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// One item per overdue loan; runDate travels with each so the write-back is keyed per day.\nconst { runDate, loans } = $input.first().json;\nreturn loans.map((loan) => ({\n  json: {\n    ...loan,\n    runDate,\n    subject: 'Reminder: please return the ' + loan.tool.name,\n    text: 'Hi ' + loan.borrower.name + ',\\n\\n'\n      + 'The ' + loan.tool.name + ' you borrowed from ' + loan.lender.name + ' was due back on ' + loan.dueDate\n      + ' (' + loan.daysOverdue + ' day' + (loan.daysOverdue === 1 ? '' : 's') + ' ago).\\n'\n      + 'Please return it or message ' + loan.lender.name + ' to agree a new date.\\n\\n'\n      + $env.LENDLOOP_APP_URL + '/my/requests\\n\\nLendLoop',\n  },\n}));"
+        "jsCode": "// One item per overdue loan; runDate travels with each so the write-back is keyed per day.\nconst MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst day = (iso) => { const [y, m, d] = iso.split('-'); return Number(d) + ' ' + MONTHS[m - 1] + ' ' + y; };\nconst { runDate, loans } = $input.first().json;\nreturn loans.map((loan) => ({\n  json: {\n    ...loan,\n    runDate,\n    subject: 'Reminder: please return the ' + loan.tool.name,\n    text: 'Hi ' + loan.borrower.name + ',\\n\\n'\n      + 'The ' + loan.tool.name + ' you borrowed from ' + loan.lender.name + ' was due back on ' + day(loan.dueDate)\n      + ' (' + loan.daysOverdue + ' day' + (loan.daysOverdue === 1 ? '' : 's') + ' ago).\\n'\n      + 'Please return it, or contact ' + loan.lender.name + ' to agree a new date (their email is on the loan in LendLoop).\\n\\n'\n      + $env.LENDLOOP_APP_URL + '/my/requests\\n\\nLendLoop',\n  },\n}));"
       }
     },
     {

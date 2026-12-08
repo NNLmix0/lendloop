@@ -98,6 +98,7 @@ describe("request notification webhook", () => {
       tool: { name: "Cordless drill" },
       request: { startDate: isoDate(1), endDate: isoDate(2), status: "pending" },
       link: "http://localhost:3000/my/incoming",
+      delivery: { attempt: 1, maxAttempts: 5 },
     });
     // Not leaked: the borrower's email, user ids, the free-text message.
     const raw = calls[0].init.body as string;

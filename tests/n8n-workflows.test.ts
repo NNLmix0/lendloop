@@ -9,7 +9,14 @@ import { signedHeaders, verify } from "../convex/lib/hmac";
 // Convex implementation (both directions), by running that code here.
 
 const dir = "n8n/workflows";
-type Node = { name: string; type: string; parameters: Record<string, unknown>; retryOnFail?: boolean; credentials?: object };
+type Node = {
+  name: string;
+  type: string;
+  parameters: Record<string, unknown>;
+  retryOnFail?: boolean;
+  onError?: string;
+  credentials?: object;
+};
 type Workflow = { id: string; name: string; nodes: Node[]; settings: { errorWorkflow?: string } };
 const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
 const workflows = Object.fromEntries(
@@ -23,6 +30,7 @@ type CodeContext = {
   $input?: unknown;
   $json?: unknown;
   $?: unknown;
+  $execution?: { id: string };
   binary?: string;
   staticData?: Record<string, unknown>;
 };
@@ -36,6 +44,7 @@ async function runCode(wf: string, nodeName: string, ctx: CodeContext) {
     "$",
     "$env",
     "$getWorkflowStaticData",
+    "$execution",
     "require",
     node.parameters.jsCode as string,
   );
@@ -47,7 +56,7 @@ async function runCode(wf: string, nodeName: string, ctx: CodeContext) {
     LENDLOOP_APP_URL: "http://localhost:3000",
   };
   const staticData = ctx.staticData ?? {};
-  return fn.call(self, ctx.$input, ctx.$json, ctx.$, env, () => staticData, nodeRequire);
+  return fn.call(self, ctx.$input, ctx.$json, ctx.$, env, () => staticData, ctx.$execution ?? { id: "1" }, nodeRequire);
 }
 
 describe("exported n8n workflows", () => {
@@ -71,9 +80,16 @@ describe("exported n8n workflows", () => {
     for (const [file, wf] of Object.entries(workflows)) {
       if (wf.id !== "LendLoopErrors01") expect(wf.settings.errorWorkflow, file).toBe("LendLoopErrors01");
       for (const node of wf.nodes.filter((n) => /httpRequest|emailSend/.test(n.type))) {
+        if (wf.id === "LendLoopNotify01") continue; // Convex owns these retries, see below
         expect(node.retryOnFail, `${file}/${node.name}`).toBe(true);
       }
     }
+  });
+
+  it("send a webhook email once and hand failures back to Convex, which retries", () => {
+    const send = workflows["request-notifications.json"].nodes.find((n) => n.name === "Send email")!;
+    expect(send.retryOnFail ?? false).toBe(false);
+    expect(send.onError).toBe("continueErrorOutput");
   });
 });
 
@@ -111,12 +127,13 @@ describe("HMAC compatibility between Convex and n8n", () => {
     expect(bad.json.valid).toBe(false);
   });
 
-  it("Convex accepts the claim call signed by n8n", async () => {
-    const [out] = await runCode("overdue-reminders.json", "Sign request", {});
-    const { url, timestamp, signature } = out.json;
+  it("Convex accepts the claim call signed by n8n, which names the run", async () => {
+    const [out] = await runCode("overdue-reminders.json", "Sign request", { $execution: { id: "42" } });
+    const { url, body, timestamp, signature } = out.json;
     expect(url).toBe("http://convex:3211/automation/reminders/claim");
+    expect(JSON.parse(body)).toEqual({ runId: "n8n-42" });
     expect(
-      await verify(SECRET, { timestamp, signature, method: "POST", path: "/automation/reminders/claim", body: "" }),
+      await verify(SECRET, { timestamp, signature, method: "POST", path: "/automation/reminders/claim", body }),
     ).toEqual({ ok: true });
   });
 
@@ -149,5 +166,28 @@ describe("overdue reminder run", () => {
       $json: { error: { message: "SMTP 554 rejected" } },
     });
     expect(JSON.parse(out.json.body)).toEqual({ ...loan, status: "failed", detail: "SMTP 554 rejected" });
+  });
+});
+
+describe("webhook email failures", () => {
+  const run = (attempt: number) =>
+    runCode("request-notifications.json", "Alert if last attempt", {
+      $: (name: string) => ({
+        first: () => ({
+          json:
+            name === "Send email"
+              ? { error: { message: "connect ECONNREFUSED" } }
+              : { event: { eventId: "notify:1", delivery: { attempt, maxAttempts: 5 } } },
+        }),
+      }),
+    });
+
+  it("leave earlier attempts to Convex's retry", async () => {
+    const [out] = await run(2);
+    expect(out.json).toEqual({ willRetry: true, attempt: 2 });
+  });
+
+  it("alert ops (fail the run) only on the final attempt", async () => {
+    await expect(run(5)).rejects.toThrow(/notify:1 could not be sent after 5 attempts: connect ECONNREFUSED/);
   });
 });

@@ -32,16 +32,28 @@ async function authenticate(request: Request, body: string): Promise<Response | 
 }
 
 // Step 1 of a reminder run: claim today's overdue loans. POST because it
-// writes (each returned loan is marked "sending"); the body is empty and the
-// run date is the server's, so n8n's clock and timezone don't matter.
+// writes (each returned loan is marked "sending"). The body names the n8n run,
+// `{ "runId": "..." }`, so a retried call returns the same claim. The run
+// date is the server's, so n8n's clock and timezone don't matter.
 http.route({
   path: "/automation/reminders/claim",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const denied = await authenticate(request, await request.text());
+    const raw = await request.text();
+    const denied = await authenticate(request, raw);
     if (denied) return denied;
+
+    let runId: unknown;
+    try {
+      ({ runId } = (JSON.parse(raw) ?? {}) as Record<string, unknown>);
+    } catch {
+      return json(400, { error: "invalid_json" });
+    }
+    if (typeof runId !== "string" || runId.length === 0 || runId.length > 100) {
+      return json(400, { error: "expected { runId: string }" });
+    }
     const runDate = todayUtc();
-    const loans = await ctx.runMutation(internal.automation.claimReminders, { runDate });
+    const loans = await ctx.runMutation(internal.automation.claimReminders, { runDate, runId });
     return json(200, { runDate, count: loans.length, loans });
   }),
 });
@@ -72,7 +84,10 @@ http.route({
       status,
       detail: typeof detail === "string" ? detail : undefined,
     });
-    if (!result.ok) return json(result.error === "loan_not_found" ? 404 : 400, { error: result.error });
+    if (!result.ok) {
+      const status = result.error === "loan_not_found" ? 404 : result.error === "not_claimed" ? 409 : 400;
+      return json(status, { error: result.error });
+    }
     // 200 for both first write and duplicate: the caller's retry is a success, not an error.
     return json(200, { ok: true, duplicate: result.duplicate });
   }),

@@ -13,10 +13,16 @@ import { recipient as recipientArg, type RequestStatus } from "./lib/validators"
 // with backoff; every outcome is stored in automationEvents so it shows up in
 // the UI and in the admin view. Delivery is at-least-once: n8n dedupes on
 // eventId so a retry after a lost response doesn't send a second email.
+//
+// Convex owns the retries. n8n sends once per call and answers 500 on failure,
+// and it alerts ops only when `delivery.attempt` is the last one, so an SMTP
+// outage produces one alert per event rather than one per attempt.
 
 export const MAX_ATTEMPTS = 5;
 export const BACKOFF_MS = [10_000, 30_000, 120_000, 600_000]; // before attempt 2, 3, 4, 5
-const REQUEST_TIMEOUT_MS = 10_000;
+// Longer than n8n's worst case for one call (verify, compose, one SMTP send), so
+// a slow send isn't mistaken for a failure and retried while it is still running.
+const REQUEST_TIMEOUT_MS = 30_000;
 
 const eventArg = v.union(
   v.literal("request.created"),
@@ -138,7 +144,7 @@ export const deliver = internalAction({
       return;
     }
 
-    const body = JSON.stringify(data.body);
+    const body = JSON.stringify({ ...data.body, delivery: { attempt, maxAttempts: MAX_ATTEMPTS } });
     const headers = await signedHeaders(secret, { method: "POST", path: new URL(url).pathname, body });
     let failure: string;
     let retry = true;
