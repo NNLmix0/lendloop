@@ -1,11 +1,11 @@
 import type { Availability } from "../../convex/lib/rules";
-import { formatDate } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 import { Badge } from "./ui";
 
 export function AvailabilityBadge({ availability }: { availability: Availability }) {
   if (availability.status === "available") return <Badge tone="green">Available</Badge>;
-  if (availability.overdue) return <Badge tone="red">Overdue · was due {formatDate(availability.until)}</Badge>;
-  return <Badge tone="amber">On loan until {formatDate(availability.until)}</Badge>;
+  if (availability.overdue) return <Badge tone="red">Overdue · was due {formatDay(availability.until)}</Badge>;
+  return <Badge tone="amber">On loan until {formatDay(availability.until)}</Badge>;
 }
 
 const STATUS = {

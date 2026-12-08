@@ -3,7 +3,7 @@
 // what <input type="date"> produces. "Today" is evaluated in UTC on the server.
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function isIsoDate(value: string): boolean {
   if (!ISO_DATE.test(value)) return false;

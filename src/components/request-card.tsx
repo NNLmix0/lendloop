@@ -2,10 +2,11 @@
 
 import type { FunctionReturnType } from "convex/server";
 import type { ReactNode } from "react";
-import { formatRange, timeAgo } from "@/lib/format";
+import { formatRange, plural, timeAgo } from "@/lib/format";
 import { useNow } from "@/lib/use-clock";
 import { daysBetween } from "../../convex/lib/dates";
 import type { api } from "../../convex/_generated/api";
+import type { AutomationEvent } from "../../convex/lib/validators";
 import { StatusBadge } from "./badges";
 import { Badge, Card, cx } from "./ui";
 
@@ -15,7 +16,7 @@ type Activity = RequestView["activity"][number];
 /** Whose screen the card is on: activity is phrased as "sent to you" for the recipient. */
 export type Viewer = "owner" | "borrower" | "admin";
 
-const EVENT_LABEL: Record<string, string> = {
+const EVENT_LABEL: Record<AutomationEvent, string> = {
   "request.created": "New request email",
   "request.approved": "Approval email",
   "request.rejected": "Decline email",
@@ -25,7 +26,7 @@ const EVENT_LABEL: Record<string, string> = {
 };
 
 function activityText(a: Activity, viewer: Viewer, names: Record<Activity["recipient"], string>, now: number) {
-  const what = EVENT_LABEL[a.event] ?? a.event;
+  const what = EVENT_LABEL[a.event];
   const to = a.recipient === viewer ? "you" : names[a.recipient];
   switch (a.status) {
     case "sent":
@@ -113,7 +114,7 @@ export function RequestCard({
             {formatRange(request.startDate, request.endDate)}
             {request.overdue && (
               <span className="ml-2 text-xs font-medium text-red-700">
-                {overdueText(daysBetween(request.endDate, today))}
+                {plural(daysBetween(request.endDate, today), "day")} overdue
               </span>
             )}
           </p>
@@ -137,8 +138,4 @@ export function RequestCard({
       <ActivityList request={request} viewer={viewer} showDetail={showDetail} />
     </Card>
   );
-}
-
-function overdueText(days: number) {
-  return days === 1 ? "1 day overdue" : `${days} days overdue`;
 }

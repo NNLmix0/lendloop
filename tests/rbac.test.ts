@@ -1,15 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import { errorCode, hammer, isoDate, newTest, signUp } from "./setup";
+import { errorCode, hammer, isoDate, newTest, signUp, freezeClock } from "./setup";
 
 // RBAC is enforced inside Convex functions. These tests call the functions
 // directly, as a hostile client could, bypassing the UI entirely.
 
-beforeEach(() => {
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-12-08T10:00:00Z"));
-});
-afterEach(() => vi.useRealTimers());
+freezeClock();
 
 async function world() {
   const t = newTest();

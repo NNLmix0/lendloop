@@ -1,12 +1,13 @@
 import { v } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { mutation, query } from "./_generated/server";
 import { assertCanDeleteTool, assertToolOwner, isAdmin, publicName, requireUser } from "./lib/auth";
 import { todayUtc, viewDate } from "./lib/dates";
 import { appError } from "./lib/errors";
+import { approvedLoans, pendingRequestBy, pendingRequests } from "./lib/loans";
 import { notify } from "./lib/notify";
 import { availabilityOf, upcomingBookings, validateToolInput } from "./lib/rules";
-import { toolCategory, toolCondition } from "./lib/validators";
+import { LIMITS, toolCategory, toolCondition } from "./lib/validators";
 
 const toolFields = {
   name: v.string(),
@@ -17,13 +18,6 @@ const toolFields = {
 
 /** Page size for the catalogue. Search and pagination are the next step past this. */
 const CATALOGUE_LIMIT = 200;
-
-async function activeLoans(ctx: QueryCtx, toolId: Id<"tools">) {
-  return ctx.db
-    .query("requests")
-    .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", "approved"))
-    .collect();
-}
 
 function notDeleted(tool: Doc<"tools">) {
   return tool.deletedAt === undefined;
@@ -67,12 +61,8 @@ export const list = query({
       tools.map(async (tool) => {
         const [owner, loans, myPending] = await Promise.all([
           ctx.db.get(tool.ownerId),
-          activeLoans(ctx, tool._id),
-          ctx.db
-            .query("requests")
-            .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "pending"))
-            .filter((q) => q.eq(q.field("borrowerId"), viewer._id))
-            .first(),
+          approvedLoans(ctx, tool._id),
+          pendingRequestBy(ctx, tool._id, viewer._id),
         ]);
         return {
           _id: tool._id,
@@ -106,13 +96,7 @@ export const myListings = query({
       .collect();
     return Promise.all(
       tools.filter(notDeleted).map(async (tool) => {
-        const [loans, pending] = await Promise.all([
-          activeLoans(ctx, tool._id),
-          ctx.db
-            .query("requests")
-            .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "pending"))
-            .collect(),
-        ]);
+        const [loans, pending] = await Promise.all([approvedLoans(ctx, tool._id), pendingRequests(ctx, tool._id)]);
         return {
           _id: tool._id,
           name: tool.name,
@@ -132,6 +116,14 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const viewer = await requireUser(ctx);
     const { name, description } = validateToolInput(args);
+    const live = await ctx.db
+      .query("tools")
+      .withIndex("by_owner", (q) => q.eq("ownerId", viewer._id))
+      .filter((q) => q.eq(q.field("deletedAt"), undefined))
+      .take(LIMITS.listingsPerOwner);
+    if (live.length >= LIMITS.listingsPerOwner) {
+      throw appError("CONFLICT", `You can have up to ${LIMITS.listingsPerOwner} listings. Delete one to add another.`);
+    }
     return ctx.db.insert("tools", {
       ownerId: viewer._id, // always the caller: you can't list a tool on someone else's behalf
       name,
@@ -169,11 +161,8 @@ export const remove = mutation({
 
     const today = todayUtc();
     const open = [
-      ...(await ctx.db
-        .query("requests")
-        .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", "pending"))
-        .collect()),
-      ...(await activeLoans(ctx, toolId)).filter((loan) => loan.startDate > today),
+      ...(await pendingRequests(ctx, toolId)),
+      ...(await approvedLoans(ctx, toolId)).filter((loan) => loan.startDate > today),
     ];
     for (const request of open) {
       await ctx.db.patch(request._id, { status: "cancelled", decidedAt: Date.now() });

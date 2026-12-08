@@ -1,8 +1,6 @@
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import type { Recipient } from "./validators";
-
-type Status = "sending" | "sent" | "retrying" | "failed" | "skipped";
+import type { AutomationEvent, AutomationKind, AutomationStatus, Recipient } from "./validators";
 
 /**
  * Idempotent upsert keyed by `dedupeKey`.
@@ -16,11 +14,11 @@ export async function recordEvent(
   ctx: MutationCtx,
   args: {
     requestId: Id<"requests">;
-    kind: "notification" | "reminder";
-    event: string;
+    kind: AutomationKind;
+    event: AutomationEvent;
     recipient: Recipient;
     dedupeKey: string;
-    status: Status;
+    status: AutomationStatus;
     detail?: string;
   },
 ): Promise<{ duplicate: boolean }> {

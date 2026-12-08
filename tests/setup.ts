@@ -1,4 +1,5 @@
 import { convexTest } from "convex-test";
+import { afterEach, beforeEach, vi } from "vitest";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
@@ -40,4 +41,13 @@ export async function errorCode(promise: Promise<unknown>): Promise<string> {
 
 export function isoDate(offsetDays: number, from = Date.now()) {
   return new Date(from + offsetDays * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Freezes Date.now() for every test in the file; "today" is then a known UTC date. */
+export function freezeClock(at = "2026-12-08T10:00:00Z") {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(at));
+  });
+  afterEach(() => vi.useRealTimers());
 }

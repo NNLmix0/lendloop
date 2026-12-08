@@ -8,13 +8,21 @@ import {
   requireAdmin,
   requireUser,
 } from "./lib/auth";
-import { formatRange, todayUtc, viewDate } from "./lib/dates";
+import { DAY_MS, formatRange, todayUtc, viewDate } from "./lib/dates";
 import { appError } from "./lib/errors";
+import { approvedLoans, pendingRequestBy, pendingRequests } from "./lib/loans";
 import { notify } from "./lib/notify";
-import { assertTransition, findOverlap, validateRequestDates } from "./lib/rules";
-import { ALL_LOANS_LIMIT, LIMITS } from "./lib/validators";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+import {
+  assertTransition,
+  canApprove,
+  canCancel,
+  canDecline,
+  canMarkReturned,
+  findOverlap,
+  validateMessage,
+  validateRequestDates,
+} from "./lib/rules";
+import { ALL_LOANS_LIMIT, LIMITS, REQUEST_LIST_LIMIT } from "./lib/validators";
 
 async function loadRequest(ctx: QueryCtx, requestId: Doc<"requests">["_id"]) {
   const request = await ctx.db.get(requestId);
@@ -22,18 +30,13 @@ async function loadRequest(ctx: QueryCtx, requestId: Doc<"requests">["_id"]) {
   return request;
 }
 
-async function approvedLoans(ctx: QueryCtx, toolId: Doc<"tools">["_id"]) {
-  return ctx.db
-    .query("requests")
-    .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", "approved"))
-    .collect();
-}
-
 type PresentOptions = {
-  withDetail: boolean;
   today: string;
-  /** The other party of the viewer's loan, whose email the viewer may see once it is approved. */
-  contactOf?: "owner" | "borrower";
+  /**
+   * Whose list this is. Decides the actions offered (`can`), whose email is
+   * shared once the loan is approved, and whether delivery details are shown.
+   */
+  viewer: "borrower" | "owner" | "admin";
 };
 
 /**
@@ -62,9 +65,15 @@ async function present(ctx: QueryCtx, request: Doc<"requests">, opts: PresentOpt
     owner: { name: publicName(owner), trustedLender: owner?.trustedLender ?? false },
     borrower: { name: publicName(borrower) },
     contactEmail:
-      request.status === "approved" && opts.contactOf
-        ? ((opts.contactOf === "owner" ? owner : borrower)?.email ?? null)
+      request.status === "approved" && opts.viewer !== "admin"
+        ? ((opts.viewer === "borrower" ? owner : borrower)?.email ?? null)
         : null,
+    can: {
+      cancel: opts.viewer === "borrower" && canCancel(request, opts.today),
+      approve: opts.viewer === "owner" && canApprove(request, opts.today),
+      decline: opts.viewer === "owner" && canDecline(request),
+      markReturned: opts.viewer === "owner" && canMarkReturned(request, opts.today),
+    },
     activity: events
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((e) => ({
@@ -73,7 +82,7 @@ async function present(ctx: QueryCtx, request: Doc<"requests">, opts: PresentOpt
         status: e.status,
         attempts: e.attempts,
         at: e.updatedAt,
-        detail: opts.withDetail ? e.detail : undefined,
+        detail: opts.viewer === "admin" ? e.detail : undefined,
       })),
   };
 }
@@ -93,10 +102,7 @@ export const create = mutation({
 
     const today = todayUtc();
     validateRequestDates(args.startDate, args.endDate, today);
-    const message = args.message?.trim() || undefined;
-    if (message && message.length > LIMITS.messageMax) {
-      throw appError("INVALID_INPUT", `Message must be at most ${LIMITS.messageMax} characters.`);
-    }
+    const message = validateMessage(args.message);
 
     const clash = findOverlap(args, await approvedLoans(ctx, tool._id), today);
     if (clash) {
@@ -110,11 +116,7 @@ export const create = mutation({
     if (recent.length >= LIMITS.requestsPerDay) {
       throw appError("CONFLICT", `You can send up to ${LIMITS.requestsPerDay} requests a day. Try again tomorrow.`);
     }
-    const duplicate = await ctx.db
-      .query("requests")
-      .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "pending"))
-      .filter((q) => q.eq(q.field("borrowerId"), viewer._id))
-      .first();
+    const duplicate = await pendingRequestBy(ctx, tool._id, viewer._id);
     if (duplicate) throw appError("CONFLICT", "You already have a pending request for this tool.");
 
     const requestId = await ctx.db.insert("requests", {
@@ -139,7 +141,7 @@ export const cancel = mutation({
     const request = await loadRequest(ctx, requestId);
     assertRequestBorrower(viewer, request);
     assertTransition(request.status, "cancelled");
-    if (request.status === "approved" && request.startDate <= todayUtc()) {
+    if (!canCancel(request, todayUtc())) {
       throw appError("CONFLICT", "This loan has started. Return the tool and the lender will mark it returned.");
     }
     await ctx.db.patch(requestId, { status: "cancelled", decidedAt: Date.now() });
@@ -158,8 +160,7 @@ export const approve = mutation({
     const tool = await ctx.db.get(request.toolId);
     if (!tool || tool.deletedAt !== undefined) throw appError("CONFLICT", "This listing was removed.");
     const today = todayUtc();
-    // A request left pending past its start date would become an instantly overdue loan.
-    if (request.startDate < today) {
+    if (!canApprove(request, today)) {
       throw appError("CONFLICT", "The start date has passed. Decline this request; the borrower can ask again.");
     }
     // Re-check at decision time: another request may have been approved meanwhile.
@@ -171,10 +172,7 @@ export const approve = mutation({
     await notify(ctx, requestId, "request.approved", "borrower");
 
     // Other pending requests for the same dates can no longer be granted.
-    const pending = await ctx.db
-      .query("requests")
-      .withIndex("by_tool_status", (q) => q.eq("toolId", request.toolId).eq("status", "pending"))
-      .collect();
+    const pending = await pendingRequests(ctx, request.toolId);
     const overlapping = pending.filter((p) => findOverlap(p, [request], today));
     for (const other of overlapping) {
       await ctx.db.patch(other._id, { status: "rejected", decidedAt: now });
@@ -204,7 +202,7 @@ export const markReturned = mutation({
     // The lender confirms the return: they are the one who has the tool back.
     assertRequestOwner(viewer, request);
     assertTransition(request.status, "returned");
-    if (request.startDate > todayUtc()) {
+    if (!canMarkReturned(request, todayUtc())) {
       throw appError("CONFLICT", "This loan hasn't started yet.");
     }
     await ctx.db.patch(requestId, { status: "returned", returnedAt: Date.now() });
@@ -225,8 +223,8 @@ export const mine = query({
       .query("requests")
       .withIndex("by_borrower", (q) => q.eq("borrowerId", viewer._id))
       .order("desc")
-      .take(100);
-    return Promise.all(requests.map((r) => present(ctx, r, { withDetail: false, today, contactOf: "owner" })));
+      .take(REQUEST_LIST_LIMIT);
+    return Promise.all(requests.map((r) => present(ctx, r, { today, viewer: "borrower" })));
   },
 });
 
@@ -240,8 +238,8 @@ export const incoming = query({
       .query("requests")
       .withIndex("by_owner", (q) => q.eq("ownerId", viewer._id))
       .order("desc")
-      .take(100);
-    return Promise.all(requests.map((r) => present(ctx, r, { withDetail: false, today, contactOf: "borrower" })));
+      .take(REQUEST_LIST_LIMIT);
+    return Promise.all(requests.map((r) => present(ctx, r, { today, viewer: "owner" })));
   },
 });
 
@@ -264,6 +262,6 @@ export const allLoans = query({
     const loans = [...active, ...returned]
       .sort((a, b) => b.endDate.localeCompare(a.endDate) || b._creationTime - a._creationTime)
       .slice(0, ALL_LOANS_LIMIT);
-    return Promise.all(loans.map((r) => present(ctx, r, { withDetail: true, today })));
+    return Promise.all(loans.map((r) => present(ctx, r, { today, viewer: "admin" })));
   },
 });

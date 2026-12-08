@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  automationEvent,
   automationKind,
   recipient,
   automationStatus,
@@ -67,7 +68,7 @@ export default defineSchema({
   automationEvents: defineTable({
     requestId: v.id("requests"),
     kind: automationKind,
-    event: v.string(),
+    event: automationEvent,
     recipient,
     status: automationStatus,
     attempts: v.number(),

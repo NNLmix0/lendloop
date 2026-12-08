@@ -1,8 +1,5 @@
-import { formatDay } from "../../convex/lib/dates";
-
 // Dates are formatted by the same code the server uses in its messages.
-export { formatRange } from "../../convex/lib/dates";
-export const formatDate = (iso: string) => formatDay(iso);
+export { formatDay, formatRange } from "../../convex/lib/dates";
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 

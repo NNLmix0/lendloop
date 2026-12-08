@@ -130,6 +130,13 @@ export const demo = internalMutation({
   },
 });
 
+function neighbourTool(key: string, toolName: string) {
+  const owner = NEIGHBOURS.find((n) => n.key === key);
+  const tool = owner?.tools.find((t) => t.name === toolName);
+  if (!owner || !tool) throw new Error(`Seed data has no ${toolName} for ${key}`);
+  return { owner, tool };
+}
+
 /** An approved loan that was due 2 days ago for any signed-in user (for trying reminders on yourself). */
 export const overdueLoan = internalMutation({
   args: { borrowerEmail: v.string() },
@@ -139,9 +146,9 @@ export const overdueLoan = internalMutation({
       .withIndex("by_email", (q) => q.eq("email", borrowerEmail.toLowerCase()))
       .unique();
     if (!borrower) throw appError("NOT_FOUND", `No user with email ${borrowerEmail}. Sign in once first.`);
-    const dana = NEIGHBOURS[0];
-    const ownerId = await upsertUser(ctx, { tokenIdentifier: `seed|${dana.key}`, name: dana.name, email: dana.email });
-    const toolId = await upsertTool(ctx, ownerId, dana.tools[3]);
+    const { owner, tool } = neighbourTool("dana", "Tile cutter");
+    const ownerId = await upsertUser(ctx, { tokenIdentifier: `seed|${owner.key}`, name: owner.name, email: owner.email });
+    const toolId = await upsertTool(ctx, ownerId, tool);
     const today = todayUtc();
     const loanId = await ctx.db.insert("requests", {
       toolId,

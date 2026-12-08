@@ -85,8 +85,8 @@ http.route({
       detail: typeof detail === "string" ? detail : undefined,
     });
     if (!result.ok) {
-      const status = result.error === "loan_not_found" ? 404 : result.error === "not_claimed" ? 409 : 400;
-      return json(status, { error: result.error });
+      const httpStatus = result.error === "loan_not_found" ? 404 : result.error === "not_claimed" ? 409 : 400;
+      return json(httpStatus, { error: result.error });
     }
     // 200 for both first write and duplicate: the caller's retry is a success, not an error.
     return json(200, { ok: true, duplicate: result.duplicate });

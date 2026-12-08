@@ -1,13 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api";
 import { LIMITS } from "../convex/lib/validators";
-import { errorCode, hammer, isoDate, newTest, signUp } from "./setup";
+import { errorCode, hammer, isoDate, newTest, signUp, freezeClock } from "./setup";
 
-beforeEach(() => {
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-12-08T10:00:00Z"));
-});
-afterEach(() => vi.useRealTimers());
+freezeClock();
 
 async function setup() {
   const t = newTest();

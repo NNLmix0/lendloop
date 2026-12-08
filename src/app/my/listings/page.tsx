@@ -9,6 +9,7 @@ import { AvailabilityBadge, CONDITION_LABEL } from "@/components/badges";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Badge, Button, Card, EmptyState, Field, PageHeader, Spinner, inputClass } from "@/components/ui";
 import { errorMessage } from "@/lib/errors";
+import { plural } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
 import { api } from "../../../../convex/_generated/api";
@@ -78,7 +79,7 @@ function MyListings() {
                       {tool.pendingRequests > 0 && (
                         <Link href="/my/incoming">
                           <Badge tone="amber">
-                            {tool.pendingRequests} pending request{tool.pendingRequests > 1 ? "s" : ""}
+                            {plural(tool.pendingRequests, "pending request")}
                           </Badge>
                         </Link>
                       )}

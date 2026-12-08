@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { AuthGate } from "@/components/auth-gate";
 import { RequestCard, type RequestView } from "@/components/request-card";
 import { Button, EmptyState, PageHeader, Spinner } from "@/components/ui";
-import { formatDate, plural } from "@/lib/format";
+import { formatDay, plural } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
 import { api } from "../../../../convex/_generated/api";
@@ -43,39 +43,10 @@ function Incoming() {
   const upcoming = requests.filter((r) => r.status === "approved" && r.startDate > today);
   const history = requests.filter((r) => r.status !== "pending" && r.status !== "approved");
 
+  // What each request allows is decided by the server (requests.present), so the buttons match the mutations.
   const actions = (r: RequestView): ReactNode => {
     const busy = isBusy(r._id);
-    if (r.status === "pending") {
-      const expired = r.startDate < today;
-      return (
-        <>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={() => run(r._id, () => reject({ requestId: r._id }), `Declined. We'll email ${r.borrower.name}.`)}
-          >
-            Decline
-          </Button>
-          {!expired && (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                run(r._id, () => approve({ requestId: r._id }), ({ declined }) =>
-                  declined > 0
-                    ? `Approved. We'll email ${r.borrower.name}; ${plural(declined, "overlapping request")} declined.`
-                    : `Approved. We'll email ${r.borrower.name}.`,
-                )
-              }
-            >
-              Approve
-            </Button>
-          )}
-        </>
-      );
-    }
-    if (r.status === "approved" && r.startDate <= today) {
+    if (r.can.markReturned) {
       return (
         <Button
           size="sm"
@@ -86,7 +57,36 @@ function Incoming() {
         </Button>
       );
     }
-    return null;
+    if (!r.can.decline && !r.can.approve) return null;
+    return (
+      <>
+        {r.can.decline && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy}
+            onClick={() => run(r._id, () => reject({ requestId: r._id }), `Declined. We'll email ${r.borrower.name}.`)}
+          >
+            Decline
+          </Button>
+        )}
+        {r.can.approve && (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              run(r._id, () => approve({ requestId: r._id }), ({ declined }) =>
+                declined > 0
+                  ? `Approved. We'll email ${r.borrower.name}; ${plural(declined, "overlapping request")} declined.`
+                  : `Approved. We'll email ${r.borrower.name}.`,
+              )
+            }
+          >
+            Approve
+          </Button>
+        )}
+      </>
+    );
   };
 
   const card = (r: RequestView) => (
@@ -97,15 +97,7 @@ function Incoming() {
       today={today}
       headingLevel={3}
       title={r.tool.name}
-      subtitle={
-        r.status === "pending" && r.startDate < today
-          ? `requested by ${r.borrower.name} · the start date has passed`
-          : r.status === "approved" && r.startDate > today
-            ? `lent to ${r.borrower.name} · handover on ${formatDate(r.startDate)}`
-            : r.status === "pending"
-              ? `requested by ${r.borrower.name}`
-              : `lent to ${r.borrower.name}`
-      }
+      subtitle={subtitle(r, today)}
       actions={actions(r)}
     />
   );
@@ -148,4 +140,16 @@ function Section({ title, count, empty, children }: { title: string; count: numb
       {count === 0 ? <p className="text-sm text-stone-600">{empty}</p> : <div className="space-y-3">{children}</div>}
     </section>
   );
+}
+
+function subtitle(r: RequestView, today: string) {
+  if (r.status === "pending") {
+    return r.startDate < today
+      ? `requested by ${r.borrower.name} · the start date has passed`
+      : `requested by ${r.borrower.name}`;
+  }
+  if (r.status === "approved" && r.startDate > today) {
+    return `lent to ${r.borrower.name} · handover on ${formatDay(r.startDate)}`;
+  }
+  return `lent to ${r.borrower.name}`;
 }

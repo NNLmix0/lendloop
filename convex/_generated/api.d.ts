@@ -15,6 +15,7 @@ import type * as lib_dates from "../lib/dates.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_events from "../lib/events.js";
 import type * as lib_hmac from "../lib/hmac.js";
+import type * as lib_loans from "../lib/loans.js";
 import type * as lib_notify from "../lib/notify.js";
 import type * as lib_rules from "../lib/rules.js";
 import type * as lib_validators from "../lib/validators.js";
@@ -38,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   "lib/errors": typeof lib_errors;
   "lib/events": typeof lib_events;
   "lib/hmac": typeof lib_hmac;
+  "lib/loans": typeof lib_loans;
   "lib/notify": typeof lib_notify;
   "lib/rules": typeof lib_rules;
   "lib/validators": typeof lib_validators;

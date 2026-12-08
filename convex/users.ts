@@ -1,8 +1,9 @@
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import { requireAdmin } from "./lib/auth";
+import { getCurrentUser, requireAdmin } from "./lib/auth";
 import { appError } from "./lib/errors";
-import { role } from "./lib/validators";
+import { cleanDisplayName } from "./lib/rules";
+import { ADMIN_USERS_LIMIT, role } from "./lib/validators";
 
 /** Called by the client right after sign-in: creates/updates the user row from the Clerk JWT. */
 export const store = mutation({
@@ -11,14 +12,13 @@ export const store = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw appError("UNAUTHENTICATED", "Please sign in to continue.");
 
-    const name =
-      identity.name ?? identity.givenName ?? identity.nickname ?? identity.email?.split("@")[0] ?? "Neighbour";
+    // The name is user-editable in Clerk and shown to others and in emails, so it is cleaned here.
+    const name = cleanDisplayName(
+      identity.name ?? identity.givenName ?? identity.nickname ?? identity.email?.split("@")[0] ?? "",
+    );
     const email = identity.email?.toLowerCase();
 
-    const existing = await ctx.db
-      .query("users")
-      .withIndex("by_token", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))
-      .unique();
+    const existing = await getCurrentUser(ctx);
     if (existing) {
       if (existing.name !== name || existing.email !== email) {
         await ctx.db.patch(existing._id, { name, email });
@@ -39,12 +39,7 @@ export const store = mutation({
 export const me = query({
   args: {},
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return null;
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_token", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))
-      .unique();
+    const user = await getCurrentUser(ctx);
     if (!user) return null;
     return { _id: user._id, name: user.name, role: user.role, trustedLender: user.trustedLender };
   },
@@ -54,7 +49,7 @@ export const listForAdmin = query({
   args: {},
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const users = await ctx.db.query("users").order("desc").take(500);
+    const users = await ctx.db.query("users").order("desc").take(ADMIN_USERS_LIMIT);
     return users.map(({ _id, name, email, role, trustedLender, _creationTime }) => ({
       _id,
       name,

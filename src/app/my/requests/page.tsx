@@ -37,8 +37,6 @@ function MyRequests() {
       ) : (
         <div className="space-y-3">
           {requests.map((r) => {
-            // Mirrors requests.cancel: pending requests, and approved loans that haven't started.
-            const cancellable = r.status === "pending" || (r.status === "approved" && r.startDate > today);
             return (
               <RequestCard
                 key={r._id}
@@ -53,7 +51,7 @@ function MyRequests() {
                   </>
                 }
                 actions={
-                  cancellable && (
+                  r.can.cancel && (
                     <Button
                       variant="secondary"
                       size="sm"

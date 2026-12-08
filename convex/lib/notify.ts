@@ -1,14 +1,7 @@
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import type { Recipient } from "./validators";
-
-export type NotificationEvent =
-  | "request.created"
-  | "request.cancelled"
-  | "request.approved"
-  | "request.rejected"
-  | "loan.returned";
+import type { NotificationEvent, Recipient } from "./validators";
 
 /**
  * Queue a webhook to n8n. Scheduling from inside the mutation is a transactional
