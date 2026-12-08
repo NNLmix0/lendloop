@@ -1,0 +1,78 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+import {
+  automationKind,
+  recipient,
+  automationStatus,
+  requestStatus,
+  role,
+  toolCategory,
+  toolCondition,
+} from "./lib/validators";
+
+export default defineSchema({
+  // One row per Clerk user, created on first sign-in by users.store.
+  // `role` is never writable from the client: admins are promoted with the
+  // internal mutation users.setRole (CLI / dashboard only).
+  users: defineTable({
+    tokenIdentifier: v.string(),
+    name: v.string(),
+    email: v.optional(v.string()),
+    role,
+    trustedLender: v.boolean(),
+  })
+    .index("by_token", ["tokenIdentifier"])
+    .index("by_email", ["email"]),
+
+  // Listings are soft-deleted so loan history (and the admin view) stays intact.
+  // The catalogue indexes include deletedAt, so `eq("deletedAt", undefined)`
+  // reads live listings only and deleted rows never eat into a page.
+  tools: defineTable({
+    ownerId: v.id("users"),
+    name: v.string(),
+    category: toolCategory,
+    condition: toolCondition,
+    description: v.string(),
+    deletedAt: v.optional(v.number()),
+    deletedBy: v.optional(v.id("users")),
+  })
+    .index("by_owner", ["ownerId"])
+    .index("by_live", ["deletedAt"])
+    .index("by_category_live", ["category", "deletedAt"]),
+
+  // A borrow request. Once approved it *is* the loan (status approved -> returned).
+  // ownerId is denormalised from the tool so "incoming requests" is one index read
+  // and the RBAC check doesn't depend on the tool still existing.
+  requests: defineTable({
+    toolId: v.id("tools"),
+    ownerId: v.id("users"),
+    borrowerId: v.id("users"),
+    startDate: v.string(), // YYYY-MM-DD, inclusive
+    endDate: v.string(), // YYYY-MM-DD, inclusive: the due date
+    message: v.optional(v.string()),
+    status: requestStatus,
+    decidedAt: v.optional(v.number()),
+    returnedAt: v.optional(v.number()),
+  })
+    .index("by_tool_status", ["toolId", "status"])
+    .index("by_borrower", ["borrowerId"])
+    .index("by_owner", ["ownerId"])
+    .index("by_status_endDate", ["status", "endDate"]),
+
+  // What the automation did for a request: webhook notifications (Convex -> n8n)
+  // and overdue reminders (written back by n8n). `dedupeKey` makes every write
+  // idempotent: one row per (request, event) or (loan, reminder day).
+  automationEvents: defineTable({
+    requestId: v.id("requests"),
+    kind: automationKind,
+    event: v.string(),
+    recipient,
+    status: automationStatus,
+    attempts: v.number(),
+    dedupeKey: v.string(),
+    detail: v.optional(v.string()),
+    updatedAt: v.number(),
+  })
+    .index("by_request", ["requestId"])
+    .index("by_dedupeKey", ["dedupeKey"]),
+});
