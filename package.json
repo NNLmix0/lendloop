@@ -37,7 +37,7 @@
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^22.20.7",
+    "@types/node": "^26.6.11",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "convex-test": "^0.0.76",
