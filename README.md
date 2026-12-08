@@ -73,7 +73,7 @@ changing them. It generates `.env` (Docker secrets) and the Convex admin key for
 | --- | --- |
 | App | http://localhost:3000 |
 | Mailpit: every email n8n sends lands here | http://localhost:8025 |
-| n8n editor (create a local owner account on first visit) | http://localhost:5678 |
+| n8n editor (create the owner account on first visit; until then any local process could claim it) | http://localhost:5678 |
 | Convex dashboard (log in with the admin key from `.env.local`) | http://localhost:6791 |
 
 All ports are bound to `127.0.0.1` only.
@@ -307,7 +307,15 @@ workflow, failing node, error and a link to the execution.
   The public page returns only tool name + category; owners and availability need a sign-in.
 - Input validation on the server: lengths, enums, real calendar dates, max 14-day loans, max 90 days
   ahead, no overlaps with approved loans (re-checked at approval time), one pending request per tool and
-  borrower, and at most 10 new requests per borrower a day (each one emails a lender).
+  borrower, at most 10 new requests per borrower a day (each one emails a lender) and 20 live listings
+  per owner. Text that reaches other people's screens and emails (tool names, descriptions, messages)
+  is refused if it contains control characters, and single-line fields refuse line breaks; display
+  names from Clerk are cleaned the same way rather than refused.
+- **One source for permissions.** The predicates in `convex/lib/rules.ts` (`canApprove`, `canCancel`, …)
+  are what the mutations enforce, and the list queries return their result as `can`, so the UI never
+  re-implements a rule and can't offer a button the server would refuse.
+- **Supply chain:** Docker images and GitHub Actions are pinned to digests / commit SHAs, and Dependabot
+  moves the pins forward (`.github/dependabot.yml`). CI runs with a read-only token.
 - Convex runs with `REDACT_LOGS_TO_CLIENT`; HTTP endpoints log *why* a signature was rejected but only
   return a generic 401. Docker ports listen on `127.0.0.1` only.
 
@@ -350,7 +358,8 @@ GitHub Actions runs the same three plus `pnpm build` on pushes to `main` and on 
 | `tests/hmac.test.ts` | Known vector (checked with `openssl`), tampering, wrong secret, endpoint replay, stale and future timestamps, fail-closed |
 | `tests/automation.test.ts` | Claim and write-back endpoints: signature required, minimal payload, which loans are due, overlapping runs, retried claims (same run), claim expiry, stale claims closed as failed, write-back only for claimed reminders, idempotent write-back, failed→sent |
 | `tests/notifications.test.ts` | Outgoing webhook is verifiable, payload is minimal and describes the event, backoff timing, no retry on 4xx, superseded events, gives up visibly, recovers |
-| `tests/n8n-workflows.test.ts` | Exported workflows: no secrets, error workflow + retries set, webhook email sent once and alerted only on the last attempt, redelivery dedupe, failed reminders fail the run, and the **n8n Code-node HMAC code run against the Convex implementation** in both directions |
+| `tests/n8n-workflows.test.ts` | Exported workflows: no secrets, error workflow + retries set, webhook email sent once and alerted only on the last attempt, redelivery dedupe, failed reminders fail the run, an email template for every event Convex sends, and the **n8n Code-node HMAC code run against the Convex implementation** in both directions |
+| `tests/rules.test.ts` | Text validation (lengths, control characters, line breaks), display-name cleaning, the permission predicates and the `can` flags each viewer gets, listing cap |
 
 ---
 
@@ -417,6 +426,11 @@ docker-compose.yml      Convex backend + dashboard, n8n, Mailpit
   shared across queue-mode workers and atomic. Static data is saved when an execution ends, so two
   deliveries of the same event running at the same moment could both send. Locally that needs an SMTP
   send slower than Convex's 30 s timeout.
+- **Demo data is development-only.** `pnpm seed` and `pnpm signin-link` use a Clerk *development*
+  instance and its `+clerk_test` addresses (fixed code 424242), and the seed functions are `internal`.
+  None of that exists in a production Clerk instance; Mailpit (no auth) is replaced by a real provider.
+- **Web hardening:** a Content-Security-Policy (with Clerk's and Convex's origins), HSTS and the usual
+  security headers in `next.config.ts`; rate limiting at the edge in addition to the per-user caps.
 - **Admin bootstrap:** manage roles in Clerk (organisation roles / `publicMetadata` in the JWT) with an
   audit log, instead of a CLI mutation.
 - **Observability:** ship Convex and n8n logs and metrics to one place; alert on `automationEvents` stuck
