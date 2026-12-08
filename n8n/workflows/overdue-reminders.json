@@ -1,0 +1,325 @@
+{
+  "id": "LendLoopReminder",
+  "name": "LendLoop - Daily overdue reminders",
+  "description": null,
+  "active": false,
+  "nodes": [
+    {
+      "id": "r1",
+      "name": "Every day at 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "r0",
+      "name": "Run now (manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "r2",
+      "name": "Sign request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Signs the claim call to Convex with the n8n -> Convex secret (see convex/lib/hmac.ts).\n// The body is empty: Convex picks the run date and marks every returned loan as\n// \"sending\", so an overlapping run can't email the same borrower again.\nconst crypto = require('crypto');\nconst PATH = '/automation/reminders/claim';\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto\n  .createHmac('sha256', $env.LENDLOOP_N8N_TO_CONVEX_SECRET)\n  .update(timestamp + '.POST.' + PATH + '.')\n  .digest('hex');\nreturn [{ json: { url: $env.LENDLOOP_CONVEX_SITE_URL + PATH, timestamp, signature } }];"
+      }
+    },
+    {
+      "id": "r3",
+      "name": "Claim overdue loans (Convex)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "r4",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// One item per overdue loan; runDate travels with each so the write-back is keyed per day.\nconst { runDate, loans } = $input.first().json;\nreturn loans.map((loan) => ({\n  json: {\n    ...loan,\n    runDate,\n    subject: 'Reminder: please return the ' + loan.tool.name,\n    text: 'Hi ' + loan.borrower.name + ',\\n\\n'\n      + 'The ' + loan.tool.name + ' you borrowed from ' + loan.lender.name + ' was due back on ' + loan.dueDate\n      + ' (' + loan.daysOverdue + ' day' + (loan.daysOverdue === 1 ? '' : 's') + ' ago).\\n'\n      + 'Please return it or message ' + loan.lender.name + ' to agree a new date.\\n\\n'\n      + $env.LENDLOOP_APP_URL + '/my/requests\\n\\nLendLoop',\n  },\n}));"
+      }
+    },
+    {
+      "id": "r5",
+      "name": "Email borrower",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $json.borrower.email }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopMailpit1",
+          "name": "Mailpit SMTP (local)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "r6",
+      "name": "Status: sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Builds the signed, idempotent write-back for this loan. Convex dedupes on\n// (loanId, runDate), so retries or re-running the workflow can't double-count.\nconst crypto = require('crypto');\nconst PATH = '/automation/reminder-status';\nconst loan = $('One item per loan').item.json;\nconst body = JSON.stringify({\n  loanId: loan.loanId,\n  runDate: loan.runDate,\n  status: 'sent',\n});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto\n  .createHmac('sha256', $env.LENDLOOP_N8N_TO_CONVEX_SECRET)\n  .update(timestamp + '.POST.' + PATH + '.' + body)\n  .digest('hex');\nreturn { json: { url: $env.LENDLOOP_CONVEX_SITE_URL + PATH, body, timestamp, signature } };"
+      }
+    },
+    {
+      "id": "r7",
+      "name": "Status: failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        420
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Builds the signed, idempotent write-back for this loan. Convex dedupes on\n// (loanId, runDate), so retries or re-running the workflow can't double-count.\nconst crypto = require('crypto');\nconst PATH = '/automation/reminder-status';\nconst loan = $('One item per loan').item.json;\nconst body = JSON.stringify({\n  loanId: loan.loanId,\n  runDate: loan.runDate,\n  status: 'failed',\n  detail: String(($json.error && ($json.error.message || $json.error)) || 'email failed').slice(0, 300),\n});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = 'sha256=' + crypto\n  .createHmac('sha256', $env.LENDLOOP_N8N_TO_CONVEX_SECRET)\n  .update(timestamp + '.POST.' + PATH + '.' + body)\n  .digest('hex');\nreturn { json: { url: $env.LENDLOOP_CONVEX_SITE_URL + PATH, body, timestamp, signature } };"
+      }
+    },
+    {
+      "id": "r8",
+      "name": "Write reminder status (Convex)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "r9",
+      "name": "Fail run if any email failed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Failed emails don't stop the run (each is written back as \"failed\"), but ops\n// should hear about them: failing the execution here triggers the error workflow.\nlet failed = 0;\ntry {\n  failed = $('Status: failed').all().length;\n} catch {\n  // \"Status: failed\" did not run: no email failed.\n}\nif (failed > 0) {\n  throw new Error(failed + ' overdue reminder email(s) failed. Details are on the loans in the admin view.');\n}\nreturn [{ json: { ok: true } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Every day at 09:00": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (manual)": {
+      "main": [
+        [
+          {
+            "node": "Sign request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign request": {
+      "main": [
+        [
+          {
+            "node": "Claim overdue loans (Convex)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim overdue loans (Convex)": {
+      "main": [
+        [
+          {
+            "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per loan": {
+      "main": [
+        [
+          {
+            "node": "Email borrower",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email borrower": {
+      "main": [
+        [
+          {
+            "node": "Status: sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: sent": {
+      "main": [
+        [
+          {
+            "node": "Write reminder status (Convex)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: failed": {
+      "main": [
+        [
+          {
+            "node": "Write reminder status (Convex)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write reminder status (Convex)": {
+      "main": [
+        [
+          {
+            "node": "Fail run if any email failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LendLoopErrors01",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodeGroups": [],
+  "sourceWorkflowId": null,
+  "tags": []
+}
