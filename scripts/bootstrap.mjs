@@ -55,9 +55,9 @@ const appEnv = readEnvFile(".env.local");
 
 step("5/7 Convex environment variables");
 function convexEnvSet(name, value) {
-  // No shell and no echo: the value is passed as an argument to the CLI process
-  // and is never printed or written to a shell history.
-  convex(["env", "set", name, value], { stdio: ["ignore", "ignore", "inherit"] });
+  // The value goes in on stdin: it never appears in a command line (process
+  // list), a shell history or the console.
+  convex(["env", "set", name], { input: value, stdio: ["pipe", "ignore", "inherit"] });
   console.log(`set ${name}`);
 }
 convexEnvSet("LENDLOOP_CONVEX_TO_N8N_SECRET", dockerEnv.LENDLOOP_CONVEX_TO_N8N_SECRET);
