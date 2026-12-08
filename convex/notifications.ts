@@ -2,9 +2,16 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { publicName } from "./lib/auth";
+import { formatRange } from "./lib/dates";
 import { recordEvent } from "./lib/events";
 import { signedHeaders } from "./lib/hmac";
-import { recipient as recipientArg, type RequestStatus } from "./lib/validators";
+import {
+  notificationEvent,
+  recipient as recipientArg,
+  type AutomationStatus,
+  type NotificationEvent,
+  type RequestStatus,
+} from "./lib/validators";
 
 // Convex -> n8n: "a request was created / changed status".
 //
@@ -24,16 +31,8 @@ export const BACKOFF_MS = [10_000, 30_000, 120_000, 600_000]; // before attempt 
 // a slow send isn't mistaken for a failure and retried while it is still running.
 const REQUEST_TIMEOUT_MS = 30_000;
 
-const eventArg = v.union(
-  v.literal("request.created"),
-  v.literal("request.cancelled"),
-  v.literal("request.approved"),
-  v.literal("request.rejected"),
-  v.literal("loan.returned"),
-);
-
 /** The status each event describes. The payload reports this, not whatever the request is by delivery time. */
-const EVENT_STATUS: Record<string, RequestStatus> = {
+const EVENT_STATUS: Record<NotificationEvent, RequestStatus> = {
   "request.created": "pending",
   "request.cancelled": "cancelled",
   "request.approved": "approved",
@@ -41,9 +40,13 @@ const EVENT_STATUS: Record<string, RequestStatus> = {
   "loan.returned": "returned",
 };
 
+/** Outcomes of one delivery attempt ("sending" belongs to reminder claims only). */
+const deliveryStatus = v.union(v.literal("sent"), v.literal("retrying"), v.literal("failed"), v.literal("skipped"));
+type DeliveryStatus = Extract<AutomationStatus, "sent" | "retrying" | "failed" | "skipped">;
+
 const deliveryArgs = {
   requestId: v.id("requests"),
-  event: eventArg,
+  event: notificationEvent,
   recipient: recipientArg,
   /** When the status change committed; stays the same across retries. */
   occurredAt: v.number(),
@@ -56,7 +59,7 @@ function dedupeKey(requestId: string, event: string, recipient: string) {
 
 /** Exactly the fields the email needs. No user ids, no counterpart email, no free-text message. */
 export const payload = internalQuery({
-  args: { requestId: v.id("requests"), event: eventArg, recipient: recipientArg, occurredAt: v.number() },
+  args: { requestId: v.id("requests"), event: notificationEvent, recipient: recipientArg, occurredAt: v.number() },
   handler: async (ctx, { requestId, event, recipient, occurredAt }) => {
     const request = await ctx.db.get(requestId);
     if (!request) return null;
@@ -78,7 +81,13 @@ export const payload = internalQuery({
         recipient: { role: recipient, name: publicName(to), email: to?.email ?? null },
         counterpart: { name: publicName(counterpart) },
         tool: { name: tool?.name ?? "a tool" },
-        request: { startDate: request.startDate, endDate: request.endDate, status: EVENT_STATUS[event] },
+        request: {
+          startDate: request.startDate,
+          endDate: request.endDate,
+          // Formatted here so emails and the app show dates the same way.
+          dates: formatRange(request.startDate, request.endDate),
+          status: EVENT_STATUS[event],
+        },
         link: `${appUrl}${recipient === "owner" ? "/my/incoming" : "/my/requests"}`,
       },
     };
@@ -93,7 +102,7 @@ export const payload = internalQuery({
 export const record = internalMutation({
   args: {
     ...deliveryArgs,
-    status: v.union(v.literal("sent"), v.literal("retrying"), v.literal("failed"), v.literal("skipped")),
+    status: deliveryStatus,
     detail: v.optional(v.string()),
   },
   handler: async (ctx, { status, detail, ...delivery }) => {
@@ -124,7 +133,7 @@ export const deliver = internalAction({
   args: deliveryArgs,
   handler: async (ctx, delivery) => {
     const { requestId, event, recipient, occurredAt, attempt } = delivery;
-    const record = (status: "sent" | "retrying" | "failed" | "skipped", detail?: string) =>
+    const record = (status: DeliveryStatus, detail?: string) =>
       ctx.runMutation(internal.notifications.record, { ...delivery, status, detail });
 
     const url = process.env.N8N_REQUEST_WEBHOOK_URL;

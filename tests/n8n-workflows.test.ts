@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { signedHeaders, verify } from "../convex/lib/hmac";
+import { NOTIFICATION_EVENTS } from "../convex/lib/validators";
 
 // Checks the exported n8n workflows themselves: no secrets in the JSON, error
 // handling switched on, and the HMAC code inside the Code nodes agrees with the
@@ -189,5 +190,33 @@ describe("webhook email failures", () => {
 
   it("alert ops (fail the run) only on the final attempt", async () => {
     await expect(run(5)).rejects.toThrow(/notify:1 could not be sent after 5 attempts: connect ECONNREFUSED/);
+  });
+});
+
+describe("request emails", () => {
+  const compose = (event: string, role: "owner" | "borrower" = "borrower") =>
+    runCode("request-notifications.json", "Compose email", {
+      $json: {
+        event: {
+          eventId: `${event}:1`,
+          event,
+          tool: { name: "Ladder" },
+          counterpart: { name: "Bob" },
+          recipient: { role, name: "Alice", email: "alice@example.com" },
+          request: { dates: "9–12 Dec" },
+          link: "http://localhost:3000/my/requests",
+        },
+      },
+    });
+
+  it.each(NOTIFICATION_EVENTS)("has its own template for %s", async (event) => {
+    const [out] = await compose(event);
+    expect(out.json.subject).not.toBe("LendLoop update");
+    expect(out.json.to).toBe("alice@example.com");
+  });
+
+  it("shows the dates formatted by Convex", async () => {
+    const [out] = await compose("request.approved");
+    expect(out.json.text).toContain("(9–12 Dec)");
   });
 });

@@ -96,7 +96,7 @@ describe("request notification webhook", () => {
       recipient: { role: "owner", name: "Alice", email: "alice.lender@example.com" },
       counterpart: { name: "Bob" },
       tool: { name: "Cordless drill" },
-      request: { startDate: isoDate(1), endDate: isoDate(2), status: "pending" },
+      request: { startDate: isoDate(1), endDate: isoDate(2), dates: "9 Dec – 10 Dec", status: "pending" },
       link: "http://localhost:3000/my/incoming",
       delivery: { attempt: 1, maxAttempts: 5 },
     });

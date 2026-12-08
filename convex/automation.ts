@@ -1,13 +1,12 @@
 import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import { publicName } from "./lib/auth";
-import { daysBetween, isIsoDate } from "./lib/dates";
+import { daysBetween, formatDay, isIsoDate } from "./lib/dates";
 import { recordEvent } from "./lib/events";
+import { LIMITS, REMINDER_EVENT } from "./lib/validators";
 
 // Backing functions for the overdue-reminder workflow (n8n -> Convex). They are
 // internal: reachable only through the HMAC-checked HTTP routes in http.ts.
-
-export const REMINDER_EVENT = "loan.overdue_reminder";
 
 export function reminderKey(loanId: string, runDate: string) {
   return `reminder:${loanId}:${runDate}`;
@@ -103,6 +102,7 @@ export const claimReminders = internalMutation({
         lender: { name: publicName(owner) },
         tool: { name: tool?.name ?? "the tool" },
         dueDate: loan.endDate,
+        dueDateText: formatDay(loan.endDate),
         daysOverdue: daysBetween(loan.endDate, runDate),
       });
     }
@@ -146,7 +146,7 @@ export const recordReminder = internalMutation({
       recipient: "borrower",
       dedupeKey,
       status: args.status,
-      detail: args.detail?.slice(0, 300),
+      detail: args.detail?.slice(0, LIMITS.automationDetailMax),
     });
     return { ok: true, duplicate };
   },
