@@ -1,0 +1,364 @@
+{
+  "id": "LendLoopNotify01",
+  "name": "LendLoop - Request notifications",
+  "description": null,
+  "active": false,
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Request event (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "6a1c2f4e-8b3d-4c5e-9f70-1a2b3c4d5e6f"
+    },
+    {
+      "id": "n2",
+      "name": "Verify HMAC signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Verifies the HMAC signature Convex puts on every request event.\n// Same scheme as convex/lib/hmac.ts:\n//   sha256=hex(HMAC_SHA256(secret, \"<timestamp>.POST.<path>.<raw body>\"))\n// The secret comes from the container environment, never from this workflow.\nconst crypto = require('crypto');\n\nconst PATH = '/webhook/lendloop-request-events';\nconst MAX_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst secret = $env.LENDLOOP_CONVEX_TO_N8N_SECRET;\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'];\n\n// Sign over the exact bytes received (\"Raw Body\" option), not a re-serialised copy.\nconst raw = item.binary && item.binary.data\n  ? (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8')\n  : '';\n\nlet reason = null;\nif (!secret) reason = 'missing_secret';\nelse if (!timestamp || !signature) reason = 'missing_headers';\nelse if (!/^\\d+$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SECONDS) reason = 'stale_timestamp';\nelse {\n  const expected = Buffer.from('sha256=' + crypto\n    .createHmac('sha256', secret)\n    .update(timestamp + '.POST.' + PATH + '.' + raw)\n    .digest('hex'));\n  const provided = Buffer.from(String(signature));\n  const same = expected.length === provided.length && crypto.timingSafeEqual(expected, provided);\n  if (!same) reason = 'bad_signature';\n}\n\nif (reason) return [{ json: { valid: false, reason } }];\n\n// Convex delivers at least once (it retries when a response is lost), so skip\n// events this workflow has already emailed. \"Remember delivery\" records them.\nconst event = JSON.parse(raw);\nconst delivered = $getWorkflowStaticData('global').delivered || {};\nreturn [{ json: { valid: true, duplicate: Boolean(delivered[event.eventId]), event } }];"
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n8",
+      "name": "Already delivered?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n9",
+      "name": "Respond 200 (duplicate)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        960,
+        60
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ received: true, duplicate: true, eventId: $json.event.eventId }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Compose email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// Turns a LendLoop event into a short, friendly email. Dates arrive formatted\n// (request.dates), so the email reads the same as the app.\nconst e = $json.event;\nconst tool = e.tool.name;\nconst who = e.counterpart.name;\nconst dates = e.request.dates;\n\nconst templates = {\n  'request.created': [\n    who + ' wants to borrow your ' + tool,\n    who + ' asked to borrow your ' + tool + ' (' + dates + ').\\nApprove or decline it here:',\n  ],\n  'request.approved': [\n    'Approved: ' + tool,\n    who + ' approved your request to borrow the ' + tool + ' (' + dates + ').\\nTheir email is on the loan in LendLoop, so you can arrange the pick-up:',\n  ],\n  'request.rejected': [\n    'Request declined: ' + tool,\n    'Your request to borrow the ' + tool + ' (' + dates + ') was declined. Other neighbours may have one:',\n  ],\n  'request.cancelled': e.recipient.role === 'owner'\n    ? [who + ' cancelled their request', who + ' cancelled their request to borrow your ' + tool + ' (' + dates + ').']\n    : ['Request cancelled: ' + tool, 'Your request for the ' + tool + ' (' + dates + ') was cancelled because the listing was removed.'],\n  'loan.returned': [\n    'Returned: ' + tool,\n    who + ' confirmed the ' + tool + ' is back. Thanks for borrowing responsibly!',\n  ],\n};\nconst [subject, intro] = templates[e.event] || ['LendLoop update', 'There is an update on your request.'];\n\nreturn [{\n  json: {\n    eventId: e.eventId,\n    to: e.recipient.email,\n    subject,\n    text: 'Hi ' + e.recipient.name + ',\\n\\n' + intro + '\\n' + e.link + '\\n\\nLendLoop - borrow what you need, lend what you don\\'t.',\n  },\n}];"
+      }
+    },
+    {
+      "id": "n5",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        260
+      ],
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopMailpit1",
+          "name": "Mailpit SMTP (local)"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n10",
+      "name": "Remember delivery",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// Marks this event as emailed so a redelivery is acknowledged without a second\n// email. Entries older than 7 days are dropped: Convex stops retrying long before.\nconst KEEP_MS = 7 * 24 * 60 * 60 * 1000;\nconst data = $getWorkflowStaticData('global');\nconst delivered = data.delivered || {};\nconst now = Date.now();\nfor (const [id, at] of Object.entries(delivered)) if (now - at > KEEP_MS) delete delivered[id];\ndelivered[$('Compose email').first().json.eventId] = now;\ndata.delivered = delivered;\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1680,
+        260
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ received: true, eventId: $('Compose email').item.json.eventId }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "n7",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        720,
+        420
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"error\": \"invalid_signature\" }",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "n11",
+      "name": "Respond 500 (Convex retries)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"error\": \"email_not_sent\" }",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "n12",
+      "name": "Alert if last attempt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        460
+      ],
+      "parameters": {
+        "jsCode": "// Convex owns the retries: this call answered 500 and Convex will try again\n// later. Only when this was its last attempt does the run fail, which hands it\n// to the error workflow, so ops get one alert per lost email, not one per attempt.\nconst { delivery, eventId } = $('Verify HMAC signature').first().json.event;\nconst error = $('Send email').first().json.error;\nif (delivery && delivery.attempt >= delivery.maxAttempts) {\n  throw new Error('Email for ' + eventId + ' could not be sent after ' + delivery.maxAttempts + ' attempts: '\n    + String((error && (error.message || error)) || 'unknown error'));\n}\nreturn [{ json: { willRetry: true, attempt: delivery && delivery.attempt } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Request event (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Already delivered?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already delivered?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (duplicate)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Compose email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose email": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [
+          {
+            "node": "Remember delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500 (Convex retries)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 500 (Convex retries)": {
+      "main": [
+        [
+          {
+            "node": "Alert if last attempt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember delivery": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LendLoopErrors01",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodeGroups": [],
+  "sourceWorkflowId": null,
+  "tags": []
+}

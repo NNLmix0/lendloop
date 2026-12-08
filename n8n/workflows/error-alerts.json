@@ -1,0 +1,93 @@
+{
+  "id": "LendLoopErrors01",
+  "name": "LendLoop - Error alerts",
+  "description": null,
+  "active": false,
+  "nodes": [
+    {
+      "id": "e1",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e2",
+      "name": "Format alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Error workflow: any failed LendLoop execution ends up here as an email to ops.\nconst e = $json;\nconst lines = [\n  'Workflow: ' + (e.workflow && e.workflow.name),\n  'Failed node: ' + (e.execution && e.execution.lastNodeExecuted),\n  'Error: ' + (e.execution && e.execution.error && e.execution.error.message),\n  'Mode: ' + (e.execution && e.execution.mode),\n  'Execution: ' + ((e.execution && e.execution.url) || 'n/a'),\n];\nreturn [{ json: {\n  to: $env.LENDLOOP_ALERT_EMAIL,\n  subject: '[LendLoop] Automation failed: ' + (e.workflow && e.workflow.name),\n  text: lines.join('\\n'),\n} }];"
+      }
+    },
+    {
+      "id": "e3",
+      "name": "Email ops",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "fromEmail": "LendLoop <notifications@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopMailpit1",
+          "name": "Mailpit SMTP (local)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Format alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format alert": {
+      "main": [
+        [
+          {
+            "node": "Email ops",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "nodeGroups": [],
+  "sourceWorkflowId": null,
+  "tags": []
+}
