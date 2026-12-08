@@ -44,3 +44,17 @@ export function rangesOverlap(
 ): boolean {
   return a.startDate <= b.endDate && b.startDate <= a.endDate;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "9 Dec", or "9 Jan 2027" when the date is not in the current (UTC) year. */
+export function formatDay(date: string, now: number = Date.now()): string {
+  const [year, month, day] = date.split("-");
+  const short = `${Number(day)} ${MONTHS[Number(month) - 1]}`;
+  return year === todayUtc(now).slice(0, 4) ? short : `${short} ${year}`;
+}
+
+/** "9 Dec – 11 Dec", or a single day when start and end are the same. */
+export function formatRange(start: string, end: string, now: number = Date.now()): string {
+  return start === end ? formatDay(start, now) : `${formatDay(start, now)} – ${formatDay(end, now)}`;
+}

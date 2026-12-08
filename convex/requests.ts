@@ -8,11 +8,13 @@ import {
   requireAdmin,
   requireUser,
 } from "./lib/auth";
-import { todayUtc, viewDate } from "./lib/dates";
+import { formatRange, todayUtc, viewDate } from "./lib/dates";
 import { appError } from "./lib/errors";
 import { notify } from "./lib/notify";
 import { assertTransition, findOverlap, validateRequestDates } from "./lib/rules";
 import { ALL_LOANS_LIMIT, LIMITS } from "./lib/validators";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function loadRequest(ctx: QueryCtx, requestId: Doc<"requests">["_id"]) {
   const request = await ctx.db.get(requestId);
@@ -27,8 +29,19 @@ async function approvedLoans(ctx: QueryCtx, toolId: Doc<"tools">["_id"]) {
     .collect();
 }
 
-/** Joins a request with the bits the UI needs. Users are reduced to first names. */
-async function present(ctx: QueryCtx, request: Doc<"requests">, opts: { withDetail: boolean; today: string }) {
+type PresentOptions = {
+  withDetail: boolean;
+  today: string;
+  /** The other party of the viewer's loan, whose email the viewer may see once it is approved. */
+  contactOf?: "owner" | "borrower";
+};
+
+/**
+ * Joins a request with the bits the UI needs. Users are reduced to first names;
+ * the one exception is an approved loan, where lender and borrower see each
+ * other's email to arrange the handover.
+ */
+async function present(ctx: QueryCtx, request: Doc<"requests">, opts: PresentOptions) {
   const [tool, owner, borrower, events] = await Promise.all([
     ctx.db.get(request.toolId),
     ctx.db.get(request.ownerId),
@@ -48,6 +61,10 @@ async function present(ctx: QueryCtx, request: Doc<"requests">, opts: { withDeta
     tool: { _id: request.toolId, name: tool?.name ?? "Deleted tool", deleted: tool?.deletedAt !== undefined },
     owner: { name: publicName(owner), trustedLender: owner?.trustedLender ?? false },
     borrower: { name: publicName(borrower) },
+    contactEmail:
+      request.status === "approved" && opts.contactOf
+        ? ((opts.contactOf === "owner" ? owner : borrower)?.email ?? null)
+        : null,
     activity: events
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((e) => ({
@@ -83,7 +100,15 @@ export const create = mutation({
 
     const clash = findOverlap(args, await approvedLoans(ctx, tool._id), today);
     if (clash) {
-      throw appError("CONFLICT", `Already booked ${clash.startDate} to ${clash.endDate}. Pick other dates.`);
+      throw appError("CONFLICT", `Already booked ${formatRange(clash.startDate, clash.endDate)}. Pick other dates.`);
+    }
+    // Every request emails the lender; a cap stops request/cancel loops from flooding their inbox.
+    const recent = await ctx.db
+      .query("requests")
+      .withIndex("by_borrower", (q) => q.eq("borrowerId", viewer._id).gt("_creationTime", Date.now() - DAY_MS))
+      .take(LIMITS.requestsPerDay);
+    if (recent.length >= LIMITS.requestsPerDay) {
+      throw appError("CONFLICT", `You can send up to ${LIMITS.requestsPerDay} requests a day. Try again tomorrow.`);
     }
     const duplicate = await ctx.db
       .query("requests")
@@ -139,7 +164,7 @@ export const approve = mutation({
     }
     // Re-check at decision time: another request may have been approved meanwhile.
     const clash = findOverlap(request, await approvedLoans(ctx, request.toolId), today);
-    if (clash) throw appError("CONFLICT", `Overlaps an approved loan (${clash.startDate} to ${clash.endDate}).`);
+    if (clash) throw appError("CONFLICT", `Overlaps an approved loan (${formatRange(clash.startDate, clash.endDate)}).`);
 
     const now = Date.now();
     await ctx.db.patch(requestId, { status: "approved", decidedAt: now });
@@ -150,10 +175,12 @@ export const approve = mutation({
       .query("requests")
       .withIndex("by_tool_status", (q) => q.eq("toolId", request.toolId).eq("status", "pending"))
       .collect();
-    for (const other of pending.filter((p) => findOverlap(p, [request], today))) {
+    const overlapping = pending.filter((p) => findOverlap(p, [request], today));
+    for (const other of overlapping) {
       await ctx.db.patch(other._id, { status: "rejected", decidedAt: now });
       await notify(ctx, other._id, "request.rejected", "borrower");
     }
+    return { declined: overlapping.length };
   },
 });
 
@@ -199,7 +226,7 @@ export const mine = query({
       .withIndex("by_borrower", (q) => q.eq("borrowerId", viewer._id))
       .order("desc")
       .take(100);
-    return Promise.all(requests.map((r) => present(ctx, r, { withDetail: false, today })));
+    return Promise.all(requests.map((r) => present(ctx, r, { withDetail: false, today, contactOf: "owner" })));
   },
 });
 
@@ -214,7 +241,7 @@ export const incoming = query({
       .withIndex("by_owner", (q) => q.eq("ownerId", viewer._id))
       .order("desc")
       .take(100);
-    return Promise.all(requests.map((r) => present(ctx, r, { withDetail: false, today })));
+    return Promise.all(requests.map((r) => present(ctx, r, { withDetail: false, today, contactOf: "borrower" })));
   },
 });
 

@@ -117,6 +117,17 @@ export function RequestCard({
               </span>
             )}
           </p>
+          {request.contactEmail && (
+            <p className="mt-1 text-sm text-stone-600">
+              Contact {viewer === "borrower" ? request.owner.name : request.borrower.name}:{" "}
+              <a
+                href={`mailto:${request.contactEmail}`}
+                className="font-medium text-brand-700 underline-offset-2 hover:underline"
+              >
+                {request.contactEmail}
+              </a>
+            </p>
+          )}
           {request.message && (
             <p className="mt-2 rounded-md bg-stone-50 px-3 py-2 text-sm text-stone-700 italic">“{request.message}”</p>
           )}

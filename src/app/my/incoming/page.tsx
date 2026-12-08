@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { AuthGate } from "@/components/auth-gate";
 import { RequestCard, type RequestView } from "@/components/request-card";
 import { Button, EmptyState, PageHeader, Spinner } from "@/components/ui";
-import { formatDate } from "@/lib/format";
+import { formatDate, plural } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
 import { api } from "../../../../convex/_generated/api";
@@ -26,7 +26,17 @@ function Incoming() {
   const markReturned = useMutation(api.requests.markReturned);
   const { isBusy, run } = useRunner();
 
-  if (requests === undefined) return <Spinner />;
+  const header = (
+    <PageHeader title="Incoming requests" description="Requests for your tools and the loans you have out." />
+  );
+  if (requests === undefined) {
+    return (
+      <>
+        {header}
+        <Spinner />
+      </>
+    );
+  }
 
   const pending = requests.filter((r) => r.status === "pending");
   const out = requests.filter((r) => r.status === "approved" && r.startDate <= today);
@@ -51,7 +61,13 @@ function Incoming() {
             <Button
               size="sm"
               disabled={busy}
-              onClick={() => run(r._id, () => approve({ requestId: r._id }), `Approved. We'll email ${r.borrower.name}.`)}
+              onClick={() =>
+                run(r._id, () => approve({ requestId: r._id }), ({ declined }) =>
+                  declined > 0
+                    ? `Approved. We'll email ${r.borrower.name}; ${plural(declined, "overlapping request")} declined.`
+                    : `Approved. We'll email ${r.borrower.name}.`,
+                )
+              }
             >
               Approve
             </Button>
@@ -96,7 +112,7 @@ function Incoming() {
 
   return (
     <>
-      <PageHeader title="Incoming requests" description="Requests for your tools and the loans you have out." />
+      {header}
       {requests.length === 0 ? (
         <EmptyState title="Nothing here yet">When a neighbour asks to borrow one of your tools, it shows up here.</EmptyState>
       ) : (

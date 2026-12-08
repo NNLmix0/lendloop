@@ -80,6 +80,27 @@ describe("listings: users manage only their own", () => {
     await admin.as.mutation(api.tools.remove, { toolId });
     expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe("cancelled");
   });
+
+  it("cancels an approved loan that hasn't started, but keeps one that is already out", async () => {
+    const { t, alice, bob, toolId, requestId } = await world(); // approved below: starts tomorrow
+    await alice.as.mutation(api.requests.approve, { requestId });
+    const outId = await t.run((ctx) =>
+      ctx.db.insert("requests", {
+        toolId,
+        ownerId: alice.id,
+        borrowerId: bob.id,
+        startDate: isoDate(-3),
+        endDate: isoDate(0),
+        status: "approved",
+      }),
+    );
+    await alice.as.mutation(api.tools.remove, { toolId });
+    expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe("cancelled");
+    expect((await t.run((ctx) => ctx.db.get(outId)))?.status).toBe("approved");
+    // The lender can still close the loan that is out.
+    await alice.as.mutation(api.requests.markReturned, { requestId: outId });
+    expect((await t.run((ctx) => ctx.db.get(outId)))?.status).toBe("returned");
+  });
 });
 
 describe("requests: only the right party can act", () => {
@@ -114,7 +135,7 @@ describe("requests: only the right party can act", () => {
     expect(await mallory.as.query(api.requests.incoming, {})).toHaveLength(0);
   });
 
-  it("never exposes other users' emails", async () => {
+  it("never exposes other users' emails before a loan is approved", async () => {
     const { alice, bob } = await world();
     const serialized = JSON.stringify([
       await bob.as.query(api.tools.list, {}),
@@ -122,6 +143,18 @@ describe("requests: only the right party can act", () => {
       await alice.as.query(api.requests.incoming, {}),
     ]);
     expect(serialized).not.toContain("@example.com");
+  });
+
+  it("shares emails only between the lender and borrower of an approved loan", async () => {
+    const { alice, bob, mallory, requestId } = await world();
+    await alice.as.mutation(api.requests.approve, { requestId });
+    expect((await bob.as.query(api.requests.mine, {}))[0].contactEmail).toBe(alice.email);
+    expect((await alice.as.query(api.requests.incoming, {}))[0].contactEmail).toBe(bob.email);
+    expect(JSON.stringify(await mallory.as.query(api.tools.list, {}))).not.toContain("@example.com");
+
+    vi.setSystemTime(new Date("2026-12-09T10:00:00Z")); // the loan has started
+    await alice.as.mutation(api.requests.markReturned, { requestId });
+    expect((await bob.as.query(api.requests.mine, {}))[0].contactEmail).toBeNull();
   });
 });
 

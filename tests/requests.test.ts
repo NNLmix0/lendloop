@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api";
+import { LIMITS } from "../convex/lib/validators";
 import { errorCode, hammer, isoDate, newTest, signUp } from "./setup";
 
 beforeEach(() => {
@@ -18,6 +19,18 @@ async function setup() {
 }
 
 describe("borrow request lifecycle", () => {
+  it("caps new requests per borrower per day, so the lender's inbox can't be flooded", async () => {
+    const { bob, toolId } = await setup();
+    for (let i = 0; i < LIMITS.requestsPerDay; i++) {
+      const requestId = await bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(1), endDate: isoDate(2) });
+      await bob.as.mutation(api.requests.cancel, { requestId });
+    }
+    const again = () => bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(1), endDate: isoDate(2) });
+    expect(await errorCode(again())).toBe("CONFLICT");
+    vi.setSystemTime(new Date("2026-12-09T10:00:01Z"));
+    expect(await errorCode(again())).toBe("NO_ERROR");
+  });
+
   it("pending -> approved -> returned, with availability following along", async () => {
     const { alice, bob, toolId } = await setup();
     const requestId = await bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(0), endDate: isoDate(2) });

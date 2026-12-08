@@ -11,12 +11,12 @@ import { errorMessage } from "./errors";
 export function useRunner() {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
 
-  async function run(key: string, fn: () => Promise<unknown>, success: string) {
+  async function run<R>(key: string, fn: () => Promise<R>, success: string | ((result: R) => string)) {
     if (busy.has(key)) return;
     setBusy((keys) => new Set(keys).add(key));
     try {
-      await fn();
-      toast.success(success);
+      const result = await fn();
+      toast.success(typeof success === "function" ? success(result) : success);
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {

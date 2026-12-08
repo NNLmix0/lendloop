@@ -49,6 +49,8 @@ export const LIMITS = {
   messageMax: 300,
   maxLoanDays: 14,
   maxDaysAhead: 90,
+  /** New requests per borrower in any 24 hours; every request emails the lender. */
+  requestsPerDay: 10,
 } as const;
 
 /** The admin loan list shows at most this many loans (most recent due dates first). */
