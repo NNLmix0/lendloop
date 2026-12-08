@@ -3,7 +3,7 @@
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { AuthGate } from "@/components/auth-gate";
 import { AvailabilityBadge, CONDITION_LABEL } from "@/components/badges";
 import { ConfirmButton } from "@/components/confirm-button";
@@ -27,8 +27,10 @@ export default function ToolsPage() {
 
 function Catalogue() {
   const [category, setCategory] = useState<ToolCategory | undefined>();
+  const [availableOnly, setAvailableOnly] = useState(false);
   const today = useUtcToday();
-  const tools = useQuery(api.tools.list, { category, today });
+  const all = useQuery(api.tools.list, { category, today });
+  const tools = availableOnly ? all?.filter((t) => t.availability.status === "available") : all;
 
   return (
     <>
@@ -36,39 +38,39 @@ function Catalogue() {
         title="All tools"
         description="Everything your neighbours are lending, with live availability."
         action={
-          <Link href="/my/listings" className={buttonClass({ variant: "secondary" })}>
+          <Link href="/my/listings?new" className={buttonClass({ variant: "secondary" })}>
             List a tool
           </Link>
         }
       />
 
-      <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Filter by category">
-        {[undefined, ...TOOL_CATEGORIES].map((c) => (
-          <button
-            key={c ?? "all"}
-            type="button"
-            onClick={() => setCategory(c)}
-            aria-pressed={category === c}
-            className={cx(
-              "rounded-full border px-3 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600",
-              category === c
-                ? "border-brand-700 bg-brand-700 text-white"
-                : "border-stone-300 bg-white text-stone-700 hover:border-stone-400",
-            )}
-          >
-            {c ?? "All"}
-          </button>
-        ))}
+      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+          {[undefined, ...TOOL_CATEGORIES].map((c) => (
+            <FilterChip key={c ?? "all"} pressed={category === c} onClick={() => setCategory(c)}>
+              {c ?? "All"}
+            </FilterChip>
+          ))}
+        </div>
+        <FilterChip pressed={availableOnly} onClick={() => setAvailableOnly((v) => !v)}>
+          Available now
+        </FilterChip>
       </div>
 
       {tools === undefined ? (
         <Spinner />
       ) : tools.length === 0 ? (
-        <EmptyState title={category ? `No tools in ${category} yet` : "No tools listed yet"}>
-          <Link href="/my/listings" className="text-brand-700 underline">
-            List one of yours
-          </Link>
-        </EmptyState>
+        availableOnly && all?.length ? (
+          <EmptyState title="Nothing available right now">
+            Everything{category ? ` in ${category}` : ""} is out on loan. Turn off “Available now” to see when it&apos;s back.
+          </EmptyState>
+        ) : (
+          <EmptyState title={category ? `No tools in ${category} yet` : "No tools listed yet"}>
+            <Link href="/my/listings?new" className="text-brand-700 underline">
+              List one of yours
+            </Link>
+          </EmptyState>
+        )
       ) : (
         // items-start: an open request form makes one card taller without stretching its neighbour.
         <div className="grid items-start gap-4 md:grid-cols-2">
@@ -78,6 +80,24 @@ function Catalogue() {
         </div>
       )}
     </>
+  );
+}
+
+function FilterChip({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      className={cx(
+        "rounded-full border px-3 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600",
+        pressed
+          ? "border-brand-700 bg-brand-700 text-white"
+          : "border-stone-300 bg-white text-stone-700 hover:border-stone-400",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 

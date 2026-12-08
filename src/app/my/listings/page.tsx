@@ -36,7 +36,10 @@ function MyListings() {
   const today = useUtcToday();
   const tools = useQuery(api.tools.myListings, { today });
   const remove = useMutation(api.tools.remove);
-  const [editing, setEditing] = useState<Id<"tools"> | "new" | null>(null);
+  // "List a tool" elsewhere in the app links here with ?new to open the form straight away.
+  const [editing, setEditing] = useState<Id<"tools"> | "new" | null>(() =>
+    new URLSearchParams(window.location.search).has("new") ? "new" : null,
+  );
   const { run } = useRunner();
 
   return (

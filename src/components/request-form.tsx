@@ -8,7 +8,7 @@ import { formatRange } from "@/lib/format";
 import { useUtcToday } from "@/lib/use-clock";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { addDays } from "../../convex/lib/dates";
+import { addDays, isIsoDate } from "../../convex/lib/dates";
 import { LIMITS } from "../../convex/lib/validators";
 import { Button, Field, inputClass } from "./ui";
 
@@ -36,10 +36,12 @@ export function RequestForm({
   const [endDate, setEndDate] = useState(() => addDays(today, 2));
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const latestEnd = addDays(startDate, LIMITS.maxLoanDays - 1);
+  // A date input reports "" while it is cleared or half-typed; only clamp real dates.
+  const latestEnd = isIsoDate(startDate) ? addDays(startDate, LIMITS.maxLoanDays - 1) : undefined;
 
   function changeStart(value: string) {
     setStartDate(value);
+    if (!isIsoDate(value)) return;
     if (value > endDate) setEndDate(value);
     else if (endDate > addDays(value, LIMITS.maxLoanDays - 1)) setEndDate(addDays(value, LIMITS.maxLoanDays - 1));
   }
@@ -89,7 +91,7 @@ export function RequestForm({
             type="date"
             required
             className={inputClass}
-            min={startDate}
+            min={isIsoDate(startDate) ? startDate : today}
             max={latestEnd}
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}

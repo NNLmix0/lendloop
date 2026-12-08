@@ -4,7 +4,7 @@ import { Badge } from "./ui";
 
 export function AvailabilityBadge({ availability }: { availability: Availability }) {
   if (availability.status === "available") return <Badge tone="green">Available</Badge>;
-  if (availability.overdue) return <Badge tone="red">Overdue since {formatDate(availability.until)}</Badge>;
+  if (availability.overdue) return <Badge tone="red">Overdue · was due {formatDate(availability.until)}</Badge>;
   return <Badge tone="amber">On loan until {formatDate(availability.until)}</Badge>;
 }
 

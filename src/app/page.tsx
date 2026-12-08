@@ -1,7 +1,7 @@
 "use client";
 
 import { SignInButton } from "@clerk/nextjs";
-import { Authenticated, Unauthenticated, useQuery } from "convex/react";
+import { AuthLoading, Authenticated, Unauthenticated, useQuery } from "convex/react";
 import Link from "next/link";
 import { Badge, Button, EmptyState, Spinner, buttonClass } from "@/components/ui";
 import { plural } from "@/lib/format";
@@ -31,6 +31,9 @@ export default function Home() {
           friendly return reminders, all handled for you.
         </p>
         <div className="mt-8">
+          <AuthLoading>
+            <span aria-hidden className="inline-block h-11 w-60 animate-pulse rounded-lg bg-stone-200" />
+          </AuthLoading>
           <Unauthenticated>
             <SignInButton mode="modal" forceRedirectUrl="/tools">
               <Button className="h-11 px-6">Sign in to lend or borrow</Button>

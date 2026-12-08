@@ -33,7 +33,11 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
     if (!isAuthenticated) return;
     let cancelled = false;
     store({})
-      .then(() => !cancelled && setStored(true))
+      .then(() => {
+        if (cancelled) return;
+        setStored(true);
+        setError(null); // a later sign-in can succeed after an earlier failure
+      })
       .catch(() => !cancelled && setError("We couldn't load your account."));
     return () => {
       cancelled = true;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "./ui";
 
 /**
@@ -23,6 +23,7 @@ export function ConfirmButton({
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const consequenceId = useId();
 
   function disarm() {
     setArmed(false);
@@ -43,12 +44,17 @@ export function ConfirmButton({
       aria-label={label}
       onKeyDown={(e) => e.key === "Escape" && !busy && disarm()}
     >
-      {consequence && <span className="text-xs text-stone-600">{consequence}</span>}
+      {consequence && (
+        <span id={consequenceId} className="text-xs text-stone-600">
+          {consequence}
+        </span>
+      )}
       <Button variant="ghost" size="sm" disabled={busy} onClick={disarm} autoFocus>
         Keep
       </Button>
       <Button
         variant="dangerSolid"
+        aria-describedby={consequence ? consequenceId : undefined}
         size="sm"
         disabled={busy}
         onClick={async () => {
