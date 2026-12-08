@@ -33,8 +33,9 @@ n8n (automation, self-hosted in Docker) · Mailpit (local inbox for the emails n
 **Prerequisites:** Node 22.12+ (see `.nvmrc`), pnpm 10, Docker (Desktop) running, a free
 [Clerk](https://dashboard.clerk.com) account. No Convex or n8n account is needed.
 
-Docker Compose runs the backing services (Convex backend and dashboard, n8n, Mailpit); the Next.js
-app runs on the host with `pnpm dev`.
+> **What runs where:** `docker compose` runs the backing services (Convex backend and dashboard, n8n,
+> Mailpit). The Next.js app runs on the host with `pnpm dev` for fast reloads, so `docker compose up`
+> alone gives you the backend but no UI. `pnpm bootstrap` starts the containers for you.
 
 ### 1. Clerk (about 3 minutes)
 
@@ -97,7 +98,9 @@ pnpm signin-link alice      # or bob / admin
 Anyone can also sign up with their own email; new accounts always start as a regular user.
 
 1. As **Alice**, approve Bob's request in *Incoming*. Bob gets an email in Mailpit, and the card shows
-   *Approval email sent to Bob just now*.
+   *Approval email sent to Bob just now*. Each of them now sees the other's email on that loan.
+   To see the retries, run `docker compose stop mailpit` before approving: the card shows
+   *delivery failed, retrying*. After `docker compose start mailpit`, the next attempt delivers it.
 2. As **Bob**, request another tool. Alice is emailed; Bob can cancel while it is pending, or before an
    approved loan starts.
 3. **Overdue reminders.** Run the daily workflow now instead of waiting for 09:00:
@@ -199,6 +202,7 @@ today. An overdue loan that hasn't been returned still blocks bookings that over
 | Request a tool | | not their own | not their own |
 | Approve / decline / mark returned | | only for their tools | only for their tools |
 | Cancel a request or upcoming loan | | only their own | only their own |
+| See the other party's email | | only on their own approved loan | only on their own approved loan |
 | See all loans and users (with emails); set Trusted Lender | | | ✓ |
 | Change roles | | | operator only (`pnpm set-role`, an `internal` mutation) |
 
@@ -218,7 +222,8 @@ JWT or password.
 
 `Request event (webhook)` → `Verify HMAC signature` → `Signature valid?` → `Already delivered?` →
 `Compose email` → `Send email` → `Remember delivery` → `Respond 200`
-(invalid signature → `Respond 401`; already delivered → `Respond 200 (duplicate)`)
+(invalid signature → `Respond 401`; already delivered → `Respond 200 (duplicate)`;
+email failed → `Respond 500 (Convex retries)` → `Alert if last attempt`)
 
 - Convex calls it after every status change: `request.created` and `request.cancelled` (by the borrower)
   go to the owner; `request.approved`, `request.rejected`, `loan.returned` and cancellations caused by a
@@ -227,7 +232,10 @@ JWT or password.
   copy, with a constant-time compare and a 5-minute timestamp window.
 - Convex delivers at least once, so the workflow remembers emailed `eventId`s (workflow static data,
   7 days) and acknowledges a redelivery without a second email.
-- If sending fails, the workflow errors and the webhook returns 500, so Convex retries (see below).
+- **Convex owns the retries.** n8n sends the email once per call. If that fails it answers 500 and
+  Convex tries again later (see Reliability). The run fails, and the error workflow alerts ops, only on
+  Convex's last attempt (`delivery.attempt` in the payload). An SMTP outage produces one alert per lost
+  email, not one per attempt, and retries don't multiply across two layers.
 
 Example payload, which is all n8n ever sees:
 
@@ -240,7 +248,8 @@ Example payload, which is all n8n ever sees:
   "counterpart": { "name": "Alice" },
   "tool": { "name": "Cordless drill" },
   "request": { "startDate": "2026-12-09", "endDate": "2026-12-11", "status": "approved" },
-  "link": "http://localhost:3000/my/requests"
+  "link": "http://localhost:3000/my/requests",
+  "delivery": { "attempt": 1, "maxAttempts": 5 }
 }
 ```
 
@@ -253,11 +262,17 @@ happened then, not what the request looks like now.
 `One item per loan` → `Email borrower` → `Status: sent` / `Status: failed` → `Write reminder status (Convex)` →
 `Fail run if any email failed`
 
-- `POST /automation/reminders/claim` returns approved loans past their due date and, in the same
-  transaction, marks each one `sending` for today's date. An overlapping run (schedule plus a manual run)
-  gets nothing for those loans, and a re-run after a successful day sends nothing. A claim with no
-  write-back (the run crashed) is released after 15 minutes. The run date is the server's (UTC), so
-  n8n's clock and timezone don't matter.
+- `POST /automation/reminders/claim` (body `{ "runId": "n8n-<execution id>" }`) returns approved loans
+  past their due date and, in the same transaction, marks each one `sending` for today's date:
+  - An overlapping run (schedule plus a manual run) gets nothing for those loans.
+  - A re-run after a successful day sends nothing.
+  - If the claim's response is lost and n8n retries the call, the same `runId` gets the same loans back
+    instead of an empty list.
+  - A claim with no write-back after 15 minutes (the run crashed) is closed as `failed`. A later run
+    the same day claims that loan again, and nothing stays `sending` forever.
+  - The run date is the server's (UTC), so n8n's clock and timezone don't matter.
+- `POST /automation/reminder-status` only accepts an outcome for a reminder that was claimed (409
+  otherwise).
 - Email failures don't stop the run: they go to the error output and are written back as `failed` per
   loan. At the end the run fails on purpose if any email failed, so the error workflow alerts ops.
 - `POST /automation/reminder-status` is idempotent on `(loanId, runDate)`: a repeat after `sent` returns
@@ -286,11 +301,13 @@ workflow, failing node, error and a link to the execution.
   SMTP server is an n8n credential. A test scans the exported JSON for anything key-shaped.
 - **Minimal data to n8n:** recipient first name + email, the other party's first name, tool name, dates,
   status and a link. No user ids, no other emails, and not the free-text message the borrower wrote.
-- **Minimal data to users:** other neighbours are shown by first name only, and no user ever sees another
-  user's email (tested); only admins see the user list with emails. The public page returns only tool
-  name + category. Owners and availability need a sign-in.
+- **Minimal data to users:** other neighbours are shown by first name only. The one exception: once a
+  loan is approved, its lender and borrower see each other's email on that loan, so they can arrange
+  the handover (tested, including that nobody else does). Only admins see the user list with emails.
+  The public page returns only tool name + category; owners and availability need a sign-in.
 - Input validation on the server: lengths, enums, real calendar dates, max 14-day loans, max 90 days
-  ahead, no overlaps with approved loans (re-checked at approval time), one pending request per tool and borrower.
+  ahead, no overlaps with approved loans (re-checked at approval time), one pending request per tool and
+  borrower, and at most 10 new requests per borrower a day (each one emails a lender).
 - Convex runs with `REDACT_LOGS_TO_CLIENT`; HTTP endpoints log *why* a signature was rejected but only
   return a generic 401. Docker ports listen on `127.0.0.1` only.
 
@@ -298,14 +315,16 @@ workflow, failing node, error and a link to the execution.
 
 | Failure | What happens |
 | --- | --- |
-| n8n down, times out (10 s) or returns 5xx / 408 / 429 | `notifications.deliver` makes up to 5 attempts (retries after 10 s, 30 s, 2 min, 10 min). Each outcome is stored and scheduling the next attempt happens in the same transaction, so a retry can't get lost. The UI shows "retrying" or "could not be delivered" |
+| n8n down, times out (30 s) or returns 5xx / 408 / 429 | `notifications.deliver` makes up to 5 attempts (retries after 10 s, 30 s, 2 min, 10 min). Each outcome is stored and scheduling the next attempt happens in the same transaction, so a retry can't get lost. The UI shows "retrying" or "could not be delivered" |
 | n8n returns another 4xx (e.g. bad signature) | Not retried: recorded as failed with the status code |
 | Status change rolled back | Notifications are scheduled *inside* the mutation (transactional outbox): no commit, no email |
 | Request decided before its "new request" email went out | That email is skipped as superseded |
 | Lost response after n8n sent the email | Convex retries; n8n recognises the `eventId` and doesn't email again |
-| SMTP fails in n8n | Email nodes retry 3×; then the notification workflow errors (→ 500 → Convex retries) or the reminder is written back as `failed` and the run alerts ops |
+| SMTP fails in n8n | Request notifications: n8n answers 500 and Convex retries on its schedule; ops get one alert, on the last attempt. Reminders: the email node retries 3×, then the reminder is written back as `failed` and the run fails so the error workflow alerts ops |
 | Convex unreachable from n8n | HTTP nodes retry 3×, then the error workflow emails ops |
 | Two reminder runs at once, or a re-run | Loans are claimed per day before any email; write-backs are idempotent on `dedupeKey` |
+| Claim response lost (n8n retries the call) | The retry carries the same `runId` and gets the same loans back |
+| Reminder run crashes after claiming | After 15 minutes the claim is closed as `failed` (visible on the loan); the next run that day claims it again |
 
 Automation activity is visible in the app: every request card lists what was sent to whom, e.g.
 *New request email sent to Alice 5 minutes ago* or *Overdue reminder sent to you 2 days ago*, and
@@ -326,12 +345,12 @@ GitHub Actions runs the same three plus `pnpm build` on pushes to `main` and on 
 
 | File | Covers |
 | --- | --- |
-| `tests/rbac.test.ts` | Every role boundary: anonymous, owner, other user, admin; public list exposes only name + category; no emails leak |
-| `tests/requests.test.ts` | Lifecycle, invalid transitions, date validation, overlap checks (including unreturned overdue loans), auto-reject on approval, stale approvals, cancelling upcoming loans, overdue, client-supplied dates |
+| `tests/rbac.test.ts` | Every role boundary: anonymous, owner, other user, admin; public list exposes only name + category; emails shared only between the parties of an approved loan; deleting a listing cancels upcoming loans but keeps one that is out |
+| `tests/requests.test.ts` | Lifecycle, invalid transitions, date validation, overlap checks (including unreturned overdue loans), auto-reject on approval, stale approvals, cancelling upcoming loans, overdue, client-supplied dates, daily request cap |
 | `tests/hmac.test.ts` | Known vector (checked with `openssl`), tampering, wrong secret, endpoint replay, stale and future timestamps, fail-closed |
-| `tests/automation.test.ts` | Claim and write-back endpoints: signature required, minimal payload, which loans are due, overlapping runs, claim expiry, idempotent write-back, failed→sent |
+| `tests/automation.test.ts` | Claim and write-back endpoints: signature required, minimal payload, which loans are due, overlapping runs, retried claims (same run), claim expiry, stale claims closed as failed, write-back only for claimed reminders, idempotent write-back, failed→sent |
 | `tests/notifications.test.ts` | Outgoing webhook is verifiable, payload is minimal and describes the event, backoff timing, no retry on 4xx, superseded events, gives up visibly, recovers |
-| `tests/n8n-workflows.test.ts` | Exported workflows: no secrets, error workflow + retries set, redelivery dedupe, failed reminders fail the run, and the **n8n Code-node HMAC code run against the Convex implementation** in both directions |
+| `tests/n8n-workflows.test.ts` | Exported workflows: no secrets, error workflow + retries set, webhook email sent once and alerted only on the last attempt, redelivery dedupe, failed reminders fail the run, and the **n8n Code-node HMAC code run against the Convex implementation** in both directions |
 
 ---
 
@@ -377,7 +396,10 @@ docker-compose.yml      Convex backend + dashboard, n8n, Mailpit
   the same UTC calendar the server validates against. A real app would store the neighbourhood's timezone.
 - **Reminders are claimed before they are sent** (at most one email per loan per day) rather than sent and
   then recorded (which can double-send when runs overlap). A crash between claim and send means that loan
-  is retried after 15 minutes or the next day, not emailed twice.
+  is closed as `failed` after 15 minutes and claimed again by the next run, rather than emailed twice.
+- **One retry owner per call.** Convex retries webhook deliveries with backoff, so n8n doesn't retry the
+  email inside the same call. Retrying in both layers would multiply attempts and alerts, and make a slow
+  send look like a failure.
 
 ## What to change for production
 
@@ -391,12 +413,15 @@ docker-compose.yml      Convex backend + dashboard, n8n, Mailpit
 - **n8n hardening:** stop exposing `$env` to all nodes (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true`) and use
   credentials only (for example a custom HMAC credential or an `HTTP Header Auth` + Crypto node). Put the
   webhook behind the reverse proxy and allow only Convex's egress, plus rate limiting. Move the
-  delivered-event cache from workflow static data to Redis or an n8n Data Table so it is shared across
-  queue-mode workers.
+  delivered-event cache from workflow static data to Redis (`SET NX`) or an n8n Data Table, so it is
+  shared across queue-mode workers and atomic. Static data is saved when an execution ends, so two
+  deliveries of the same event running at the same moment could both send. Locally that needs an SMTP
+  send slower than Convex's 30 s timeout.
 - **Admin bootstrap:** manage roles in Clerk (organisation roles / `publicMetadata` in the JWT) with an
   audit log, instead of a CLI mutation.
 - **Observability:** ship Convex and n8n logs and metrics to one place; alert on `automationEvents` stuck
   in `retrying`, `sending` or `failed`, not only on n8n errors.
 - **Product:** pagination and search (lists are capped at 100–200 rows today), photos (Convex file
   storage), a daily job that expires pending requests whose start date has passed (today they can only be
-  declined), in-app messaging instead of sharing contact details, timezone per neighbourhood.
+  declined), in-app messaging so neighbours don't need to share emails, timezone per neighbourhood,
+  and a notification to the owner when an admin removes their listing.
