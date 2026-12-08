@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-app-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-brand-50: #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-600: #059669;
+  --color-brand-700: #047857;
+  --color-brand-800: #065f46;
+}
+
+/*
+ * Motion and depth. One easing curve for the whole app (fast start, long soft
+ * landing), short durations, and only transform/opacity are animated. Shadows
+ * are layered and low-contrast so surfaces read as paper, not as boxes.
+ */
+@theme {
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+
+  --shadow-card: 0 1px 2px rgb(28 25 23 / 0.04), 0 1px 3px -1px rgb(28 25 23 / 0.04);
+  --shadow-lift: 0 1px 2px rgb(28 25 23 / 0.04), 0 12px 28px -12px rgb(28 25 23 / 0.16);
+  --shadow-button: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 1px 2px rgb(6 95 70 / 0.24);
+
+  /* Content arriving: a short rise and fade. */
+  --animate-enter: enter 420ms var(--ease-out-quart) both;
+  /* Something appearing in place (a confirmation, an inline form). */
+  --animate-appear: appear 200ms var(--ease-out-quart) both;
+  /* Loading placeholders: a slow light sweep instead of blinking. */
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: scale(0.98);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+}
+
+/* A list whose items rise in one after another, the first eight 40 ms apart. Runs once per item, on mount. */
+@utility stagger {
+  & > * {
+    animation: var(--animate-enter);
+  }
+  & > :nth-child(2) {
+    animation-delay: 40ms;
+  }
+  & > :nth-child(3) {
+    animation-delay: 80ms;
+  }
+  & > :nth-child(4) {
+    animation-delay: 120ms;
+  }
+  & > :nth-child(5) {
+    animation-delay: 160ms;
+  }
+  & > :nth-child(6) {
+    animation-delay: 200ms;
+  }
+  & > :nth-child(7) {
+    animation-delay: 240ms;
+  }
+  & > :nth-child(8) {
+    animation-delay: 280ms;
+  }
+}
+
+/* Placeholder bar with a soft moving highlight. */
+@utility skeleton {
+  background: linear-gradient(90deg, var(--color-stone-100) 30%, var(--color-stone-50) 50%, var(--color-stone-100) 70%);
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  /* A faint brand-tinted glow behind the header, fading into warm off-white. */
+  background:
+    radial-gradient(1200px 360px at 50% -120px, rgb(236 253 245 / 0.7), transparent 70%) no-repeat,
+    #fafaf9;
+  color: #1c1917;
+}
+
+::selection {
+  background: var(--color-brand-100);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
