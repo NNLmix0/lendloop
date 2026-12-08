@@ -1,0 +1,99 @@
+# Local stack for LendLoop: self-hosted Convex + n8n + Mailpit.
+#
+#   docker compose up -d
+#
+# Everything talks over the compose network, so Convex can call n8n webhooks
+# (http://n8n:5678) and n8n can call Convex HTTP actions (http://convex:3211)
+# without tunnels. Secrets come from ./.env (see .env.example) — never from
+# this file.
+#
+# Ports are published on 127.0.0.1 only: the n8n editor, the Convex dashboard
+# and Mailpit (every email) must not be reachable from the local network.
+# Images are pinned (Convex by digest, it has no version tags) so a fresh
+# clone runs exactly the versions this was tested with.
+
+name: lendloop
+
+services:
+  convex:
+    image: ghcr.io/convex/convex-backend@sha256:2b4141b902e6557e4f238f0dd40d2cd5ab77f5094995d4d0339570a186549bf4
+    stop_grace_period: 10s
+    stop_signal: SIGINT
+    ports:
+      - "127.0.0.1:3210:3210" # client API (queries/mutations/websocket)
+      - "127.0.0.1:3211:3211" # HTTP actions (the /automation/* endpoints n8n calls)
+    volumes:
+      - convex_data:/convex/data
+    environment:
+      - INSTANCE_NAME=lendloop-local
+      - INSTANCE_SECRET=${CONVEX_INSTANCE_SECRET:?set CONVEX_INSTANCE_SECRET in .env}
+      - CONVEX_CLOUD_ORIGIN=http://127.0.0.1:3210
+      - CONVEX_SITE_ORIGIN=http://127.0.0.1:3211
+      - DISABLE_BEACON=true
+      - REDACT_LOGS_TO_CLIENT=true
+    healthcheck:
+      test: curl -f http://localhost:3210/version
+      interval: 5s
+      start_period: 10s
+
+  convex-dashboard:
+    image: ghcr.io/convex/convex-dashboard@sha256:50be3198ade5c010e4981e3c247645a79d01cfc8b2b386a312ce692b389f80af
+    stop_grace_period: 10s
+    stop_signal: SIGINT
+    ports:
+      - "127.0.0.1:6791:6791"
+    environment:
+      - NEXT_PUBLIC_DEPLOYMENT_URL=http://127.0.0.1:3210
+    depends_on:
+      convex:
+        condition: service_healthy
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.49.9@sha256:ad0b4e4601b7bdc1bcf21aa19532001536e6db37410854a5bd8558351f08eeea
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - N8N_WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=${TZ:-UTC}
+      - TZ=${TZ:-UTC}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      # Workflows read the shared secrets with {{ $env.LENDLOOP_* }} expressions,
+      # so the exported workflow JSON never contains them.
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # Code nodes verify/sign HMAC with Node's crypto module.
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+      - LENDLOOP_CONVEX_TO_N8N_SECRET=${LENDLOOP_CONVEX_TO_N8N_SECRET:?set in .env}
+      - LENDLOOP_N8N_TO_CONVEX_SECRET=${LENDLOOP_N8N_TO_CONVEX_SECRET:?set in .env}
+      - LENDLOOP_CONVEX_SITE_URL=http://convex:3211
+      - LENDLOOP_APP_URL=${LENDLOOP_APP_URL:-http://localhost:3000}
+      - LENDLOOP_ALERT_EMAIL=${LENDLOOP_ALERT_EMAIL:-ops@lendloop.local}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/lendloop:ro
+    # Readiness (DB connected and migrated), not just "process is up": setup
+    # scripts run n8n CLI commands against the same database right after
+    # `up --wait`, and must not race the server's first-start migrations.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5678/healthz/readiness || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+    depends_on:
+      - mailpit
+
+  # Local SMTP sink: n8n sends real emails here, you read them at :8025.
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - "127.0.0.1:8025:8025" # web UI + API
+      - "127.0.0.1:1025:1025" # SMTP
+
+volumes:
+  convex_data:
+  n8n_data:
