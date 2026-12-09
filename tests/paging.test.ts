@@ -74,7 +74,7 @@ describe("catalogue paging and search", () => {
 });
 
 describe("request lists", () => {
-  it("keeps everything that needs action on Incoming complete, and pages the history", async () => {
+  it("keeps open requests complete on Incoming and My requests, and pages the history", async () => {
     const t = newTest();
     const { alice, ids } = await listTools(t, ["Drill", "Saw", "Ladder"]);
     const bob = await signUp(t, "Bob");
@@ -95,6 +95,11 @@ describe("request lists", () => {
     const history = await alice.as.query(api.requests.incomingHistory, firstPage);
     expect(history.page.map((r) => r._id)).toEqual([declined]);
     expect(history.isDone).toBe(true);
+
+    const mine = await bob.as.query(api.requests.mine, {});
+    expect(mine.map((r) => r._id).sort()).toEqual([pending, approved].sort());
+    const myHistory = await bob.as.query(api.requests.mineHistory, firstPage);
+    expect(myHistory.page.map((r) => r._id)).toEqual([declined]);
   });
 
   it("shows admins loans on loan and returned loans separately", async () => {
@@ -110,7 +115,7 @@ describe("request lists", () => {
       });
       await alice.as.mutation(api.requests.approve, { requestId });
     }
-    const [loan] = (await bob.as.query(api.requests.mine, firstPage)).page;
+    const [loan] = await bob.as.query(api.requests.mine, {});
     await alice.as.mutation(api.requests.markReturned, { requestId: loan._id });
 
     const loans = (status: "approved" | "returned") =>

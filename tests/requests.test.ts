@@ -39,7 +39,7 @@ describe("borrow request lifecycle", () => {
     await alice.as.mutation(api.requests.markReturned, { requestId });
     [tool] = (await bob.as.query(api.tools.list, firstPage)).page;
     expect(tool.availability).toEqual({ status: "available" });
-    expect((await bob.as.query(api.requests.mine, firstPage)).page[0].status).toBe("returned");
+    expect((await bob.as.query(api.requests.mineHistory, firstPage)).page[0].status).toBe("returned");
   });
 
   it("refuses invalid transitions", async () => {
@@ -95,7 +95,7 @@ describe("borrow request lifecycle", () => {
     const requestId = await bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(0), endDate: isoDate(1) });
     await alice.as.mutation(api.requests.approve, { requestId });
     vi.setSystemTime(new Date("2026-12-11T10:00:00Z"));
-    const [loan] = (await bob.as.query(api.requests.mine, firstPage)).page;
+    const [loan] = await bob.as.query(api.requests.mine, {});
     expect(loan.overdue).toBe(true);
     const [tool] = (await bob.as.query(api.tools.list, firstPage)).page;
     expect(tool.availability).toMatchObject({ status: "on_loan", overdue: true });
@@ -118,8 +118,8 @@ describe("borrow request lifecycle", () => {
 
     await bob.as.mutation(api.requests.cancel, { requestId: later });
     expect(await errorCode(bob.as.mutation(api.requests.cancel, { requestId: now }))).toBe("CONFLICT");
-    const statuses = (await bob.as.query(api.requests.mine, firstPage)).page.map((r) => r.status).sort();
-    expect(statuses).toEqual(["approved", "cancelled"]);
+    expect((await bob.as.query(api.requests.mine, {})).map((r) => r.status)).toEqual(["approved"]);
+    expect((await bob.as.query(api.requests.mineHistory, firstPage)).page.map((r) => r.status)).toEqual(["cancelled"]);
   });
 
   it("treats an overdue, unreturned loan as still holding the tool", async () => {
@@ -152,7 +152,7 @@ describe("borrow request lifecycle", () => {
     const { alice, bob, toolId } = await setup();
     const requestId = await bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(0), endDate: isoDate(1) });
     await alice.as.mutation(api.requests.approve, { requestId });
-    const overdueOn = async (today: string) => (await bob.as.query(api.requests.mine, { ...firstPage, today })).page[0].overdue;
+    const overdueOn = async (today: string) => (await bob.as.query(api.requests.mine, { today }))[0].overdue;
     expect(await overdueOn(isoDate(1))).toBe(false);
     // Just past UTC midnight on the client, a few ms before the server's clock catches up.
     vi.setSystemTime(new Date("2026-12-09T23:59:59Z"));

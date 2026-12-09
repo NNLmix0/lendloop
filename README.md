@@ -351,8 +351,9 @@ mutation as the write: a call that fails validation rolls its token back, so typ
 | `profileSync` | `users.store` (runs once per app load) | 5 | 20 / minute | 5 open tabs is the burst; reloading more often than every 3 s is not a person. Past it the name and email simply aren't refreshed from Clerk that time, so the app never breaks on this limit |
 | `badSignature` | HTTP endpoints, only calls with a bad signature | — | 30 / minute, global | n8n never sends a bad signature, and a misconfigured secret produces a handful per run. Past 30 a minute the endpoint answers 429 without logging, so a flood can't fill the logs. Correctly signed calls are never limited, so a forger can't use this to block the real reminders |
 
-Reads are paged on the server too: a client can ask for at most 50 items a page, so no single query
-reads an unbounded list.
+Reads are paged on the server too: a client can ask for at most 50 items a page. The open requests on
+*Incoming requests* and *My requests* load in full, so nothing waiting on you hides behind *Show more*,
+but are capped at 200 each, so no single query reads an unbounded list.
 
 A refused call returns `RATE_LIMITED` with the wait time ("Try again in 2 min."), shown as a toast.
 Reads are not rate limited: they are cached reactive queries and don't send anything. In production a
@@ -399,7 +400,7 @@ GitHub Actions runs the same three plus `pnpm build` on pushes to `main` and on 
 | `tests/notifications.test.ts` | Outgoing webhook is verifiable, payload is minimal and describes the event, backoff timing, no retry on 4xx, superseded events, gives up visibly, recovers |
 | `tests/n8n-workflows.test.ts` | Exported workflows: no secrets, error workflow + retries set, webhook email sent once and alerted only on the last attempt, redelivery dedupe, failed reminders fail the run, an email template for every event Convex sends, and the **n8n Code-node HMAC code run against the Convex implementation** in both directions |
 | `tests/csp.test.ts` | Scripts only by nonce (never `'unsafe-inline'`), a fresh 128-bit nonce each time, no framing or plugins |
-| `tests/paging.test.ts` | Pages without repeats, page size capped on the server, search by word and prefix within a category and never deleted listings, Incoming keeps everything that needs action complete, admin loans by status |
+| `tests/paging.test.ts` | Pages without repeats, page size capped on the server, search by word and prefix within a category and never deleted listings, Incoming and My requests keep open requests complete and page the history, admin loans by status |
 | `tests/photos.test.ts` | Upload needs a sign-in, photo shown in the catalogue, wrong type / too large refused and cleaned up, a photo can't be reused by another listing, old files deleted on replace, remove and listing delete, unattached uploads cleaned after an hour |
 | `tests/rate-limits.test.ts` | Burst then refill at the documented pace, limits are per account, failed validation costs no token, forged HTTP calls get 429 while signed ones still pass |
 | `tests/rules.test.ts` | Text validation (lengths, control characters, line breaks), display-name cleaning, the permission predicates and the `can` flags each viewer gets, listing cap |

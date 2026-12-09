@@ -10,7 +10,7 @@ import {
   validateToolInput,
 } from "../convex/lib/rules";
 import { LIMITS } from "../convex/lib/validators";
-import { advanceClock, errorCode, hammer, isoDate, newTest, signUp, freezeClock, firstPage } from "./setup";
+import { advanceClock, errorCode, hammer, isoDate, newTest, signUp, freezeClock } from "./setup";
 
 freezeClock();
 
@@ -90,7 +90,7 @@ describe("what each party can do", () => {
     const toolId = await alice.as.mutation(api.tools.create, hammer);
     await bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(1), endDate: isoDate(2) });
 
-    const [mine] = (await bob.as.query(api.requests.mine, firstPage)).page;
+    const [mine] = await bob.as.query(api.requests.mine, {});
     expect(mine.can).toEqual({ cancel: true, approve: false, decline: false, markReturned: false });
     const [incoming] = await alice.as.query(api.requests.incoming, {});
     expect(incoming.can).toEqual({ cancel: false, approve: true, decline: true, markReturned: false });

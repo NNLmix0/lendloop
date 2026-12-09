@@ -76,8 +76,8 @@ export const LIMITS = {
 } as const;
 
 /**
- * Pending requests (and, separately, approved loans) one owner sees at once on
- * "Incoming requests". Far above what the per-account rate limits let anyone
+ * Pending requests (and, separately, approved loans) shown at once on
+ * "Incoming requests" and "My requests". Far above what the per-account rate limits let anyone
  * build up; a safety bound on a list that is deliberately not paged.
  */
 export const ACTIVE_REQUESTS_LIMIT = 200;

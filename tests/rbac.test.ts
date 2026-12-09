@@ -33,7 +33,8 @@ describe("anonymous visitors", () => {
   it("cannot read the full catalogue or write anything", async () => {
     const { t, toolId, requestId } = await world();
     expect(await errorCode(t.query(api.tools.list, firstPage))).toBe("UNAUTHENTICATED");
-    expect(await errorCode(t.query(api.requests.mine, firstPage))).toBe("UNAUTHENTICATED");
+    expect(await errorCode(t.query(api.requests.mine, {}))).toBe("UNAUTHENTICATED");
+    expect(await errorCode(t.query(api.requests.mineHistory, firstPage))).toBe("UNAUTHENTICATED");
     expect(await errorCode(t.mutation(api.tools.create, hammer))).toBe("UNAUTHENTICATED");
     expect(await errorCode(t.mutation(api.tools.remove, { toolId }))).toBe("UNAUTHENTICATED");
     expect(await errorCode(t.mutation(api.requests.approve, { requestId }))).toBe("UNAUTHENTICATED");
@@ -125,9 +126,9 @@ describe("requests: only the right party can act", () => {
 
   it("shows each user only their own requests", async () => {
     const { alice, bob, mallory } = await world();
-    expect((await bob.as.query(api.requests.mine, firstPage)).page).toHaveLength(1);
+    expect(await bob.as.query(api.requests.mine, {})).toHaveLength(1);
     expect(await alice.as.query(api.requests.incoming, {})).toHaveLength(1);
-    expect((await mallory.as.query(api.requests.mine, firstPage)).page).toHaveLength(0);
+    expect(await mallory.as.query(api.requests.mine, {})).toHaveLength(0);
     expect(await mallory.as.query(api.requests.incoming, {})).toHaveLength(0);
   });
 
@@ -135,7 +136,7 @@ describe("requests: only the right party can act", () => {
     const { alice, bob } = await world();
     const serialized = JSON.stringify([
       (await bob.as.query(api.tools.list, firstPage)).page,
-      (await bob.as.query(api.requests.mine, firstPage)).page,
+      await bob.as.query(api.requests.mine, {}),
       await alice.as.query(api.requests.incoming, {}),
     ]);
     expect(serialized).not.toContain("@example.com");
@@ -144,13 +145,13 @@ describe("requests: only the right party can act", () => {
   it("shares emails only between the lender and borrower of an approved loan", async () => {
     const { alice, bob, mallory, requestId } = await world();
     await alice.as.mutation(api.requests.approve, { requestId });
-    expect((await bob.as.query(api.requests.mine, firstPage)).page[0].contactEmail).toBe(alice.email);
+    expect((await bob.as.query(api.requests.mine, {}))[0].contactEmail).toBe(alice.email);
     expect((await alice.as.query(api.requests.incoming, {}))[0].contactEmail).toBe(bob.email);
     expect(JSON.stringify((await mallory.as.query(api.tools.list, firstPage)).page)).not.toContain("@example.com");
 
     vi.setSystemTime(new Date("2026-12-09T10:00:00Z")); // the loan has started
     await alice.as.mutation(api.requests.markReturned, { requestId });
-    expect((await bob.as.query(api.requests.mine, firstPage)).page[0].contactEmail).toBeNull();
+    expect((await bob.as.query(api.requests.mineHistory, firstPage)).page[0].contactEmail).toBeNull();
   });
 });
 

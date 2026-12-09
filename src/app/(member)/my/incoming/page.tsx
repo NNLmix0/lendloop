@@ -4,7 +4,7 @@ import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { ReactNode } from "react";
 import { AuthGate } from "@/components/auth-gate";
 import { RequestCard, type RequestView } from "@/components/request-card";
-import { Button, EmptyState, LoadMore, PAGE_SIZE, PageHeader, SkeletonCards } from "@/components/ui";
+import { Button, EmptyState, LoadMore, PAGE_SIZE, PageHeader, Section, SkeletonCards } from "@/components/ui";
 import { formatDay, plural } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
@@ -130,21 +130,6 @@ function Incoming() {
         </div>
       )}
     </>
-  );
-}
-
-/** A titled group of cards. `count` is shown when the list is complete; paged history has none. */
-function Section({ title, count, empty, children }: { title: string; count?: number; empty?: string; children: ReactNode }) {
-  return (
-    <section>
-      <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-stone-900">
-        {title}
-        {count !== undefined && (
-          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">{count}</span>
-        )}
-      </h2>
-      {count === 0 ? <p className="text-sm text-stone-600">{empty}</p> : <div className="stagger space-y-3">{children}</div>}
-    </section>
   );
 }
 

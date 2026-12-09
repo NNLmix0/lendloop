@@ -3,7 +3,7 @@ import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { CLAIM_TTL_MS } from "../convex/automation";
 import { signedHeaders } from "../convex/lib/hmac";
-import { hammer, isoDate, newTest, signUp, type T, firstPage } from "./setup";
+import { hammer, isoDate, newTest, signUp, type T } from "./setup";
 
 // n8n -> Convex: the HTTP endpoints used by the daily overdue-reminder workflow.
 
@@ -171,7 +171,7 @@ describe("POST /automation/reminder-status", () => {
     await claim(t);
     const res = await signedPost(t, STATUS, reminderBody(loanId, "sent"));
     expect(await res.json()).toEqual({ ok: true, duplicate: false });
-    const [loan] = (await bob.as.query(api.requests.mine, firstPage)).page;
+    const [loan] = await bob.as.query(api.requests.mine, {});
     expect(loan.activity).toEqual([
       expect.objectContaining({ recipient: "borrower", status: "sent", event: "loan.overdue_reminder" }),
     ]);

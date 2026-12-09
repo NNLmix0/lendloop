@@ -10,7 +10,7 @@ import type { AutomationEvent } from "../../convex/lib/validators";
 import { StatusBadge } from "./badges";
 import { Badge, Card, cx } from "./ui";
 
-export type RequestView = PaginatedQueryItem<typeof api.requests.mine>;
+export type RequestView = PaginatedQueryItem<typeof api.requests.mineHistory>;
 type Activity = RequestView["activity"][number];
 
 /** Whose screen the card is on: activity is phrased as "sent to you" for the recipient. */

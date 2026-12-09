@@ -227,8 +227,31 @@ export const markReturned = mutation({
 const viewArgs = { today: v.optional(v.string()) };
 const pagedViewArgs = { paginationOpts: paginationOptsValidator, ...viewArgs };
 
-/** "My requests": everything I asked to borrow, newest first, a page at a time. */
+/**
+ * "My requests", the part still in play: requests waiting for an answer and
+ * loans (with me now or coming up). Complete rather than paged, like incoming,
+ * so a loan I still have is never hidden behind "Show more"; finished requests
+ * move to mineHistory.
+ */
 export const mine = query({
+  args: viewArgs,
+  handler: async (ctx, args) => {
+    const viewer = await requireUser(ctx);
+    const today = viewDate(args.today);
+    const withStatus = (status: "pending" | "approved") =>
+      ctx.db
+        .query("requests")
+        .withIndex("by_borrower_status", (q) => q.eq("borrowerId", viewer._id).eq("status", status))
+        .order("desc")
+        .take(ACTIVE_REQUESTS_LIMIT);
+    const [pending, approved] = await Promise.all([withStatus("pending"), withStatus("approved")]);
+    const open = [...pending, ...approved].sort((a, b) => b._creationTime - a._creationTime);
+    return Promise.all(open.map((r) => present(ctx, r, { today, viewer: "borrower" })));
+  },
+});
+
+/** "My requests" history: declined, cancelled and returned, newest first, a page at a time. */
+export const mineHistory = query({
   args: pagedViewArgs,
   handler: async (ctx, args) => {
     const viewer = await requireUser(ctx);
@@ -237,6 +260,7 @@ export const mine = query({
       .query("requests")
       .withIndex("by_borrower", (q) => q.eq("borrowerId", viewer._id))
       .order("desc")
+      .filter((q) => q.and(q.neq(q.field("status"), "pending"), q.neq(q.field("status"), "approved")))
       .paginate(clampPage(args.paginationOpts));
     return {
       ...result,
