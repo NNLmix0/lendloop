@@ -31,7 +31,11 @@ export async function assertUsablePhoto(ctx: MutationCtx, photoId: Id<"_storage"
   if (owner) throw appError("INVALID_INPUT", "That photo is already used by a listing.");
 }
 
-/** A short-lived URL for a listing's photo, served by Convex file storage. */
+/**
+ * The URL of a listing's photo, served by Convex file storage. It is only handed
+ * to signed-in users, but the URL itself needs no sign-in and lasts until the
+ * file is deleted, so photos must not show anything private.
+ */
 export async function photoUrl(ctx: QueryCtx, photoId: Id<"_storage"> | undefined) {
   return photoId ? await ctx.storage.getUrl(photoId) : null;
 }

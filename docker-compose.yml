@@ -62,8 +62,14 @@ services:
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
       - N8N_DIAGNOSTICS_ENABLED=false
       - N8N_PERSONALIZATION_ENABLED=false
+      # Saved executions contain recipients' names and emails, so they are kept
+      # for 3 days (enough to debug a failed run) and then deleted.
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=72
       # Workflows read the shared secrets with {{ $env.LENDLOOP_* }} expressions,
-      # so the exported workflow JSON never contains them.
+      # so the exported workflow JSON never contains them. This exposes every
+      # variable here, N8N_ENCRYPTION_KEY included, to anyone who can edit a
+      # workflow: acceptable for a local stack, not for production (see README).
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
       # Code nodes verify/sign HMAC with Node's crypto module.
       - NODE_FUNCTION_ALLOW_BUILTIN=crypto
