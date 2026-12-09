@@ -1,6 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { recordAudit } from "./lib/audit";
 import { getCurrentUser, requireAdmin } from "./lib/auth";
 import { appError } from "./lib/errors";
 import { clampPage } from "./lib/paging";
@@ -77,24 +78,36 @@ export const setTrustedLender = mutation({
     await enforceRateLimit(ctx, "adminAction", admin._id);
     const target = await ctx.db.get(userId);
     if (!target) throw appError("NOT_FOUND", "User not found.");
+    if (target.trustedLender === trusted) return;
     await ctx.db.patch(userId, { trustedLender: trusted });
+    await recordAudit(ctx, {
+      action: trusted ? "trusted_lender.granted" : "trusted_lender.revoked",
+      actorId: admin._id,
+      userId,
+    });
   },
 });
 
 /**
  * Operator-only: promote/demote a user. Internal functions can't be called from
- * the browser, only with the deployment admin key, e.g.
- *   pnpm convex run users:setRole '{"email":"admin@example.com","role":"admin"}'
+ * the browser, only with the deployment admin key. The target is an exact Clerk
+ * account, not an email address: an email in the users table is whatever the
+ * account claimed, so `pnpm set-role` (scripts/set-role.mjs) first looks the
+ * email up in Clerk, insists it is verified there, and passes that account's
+ * token identifier.
  */
 export const setRole = internalMutation({
-  args: { email: v.string(), role },
+  args: { tokenIdentifier: v.string(), role },
   handler: async (ctx, args) => {
     const user = await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", args.email.toLowerCase()))
+      .withIndex("by_token", (q) => q.eq("tokenIdentifier", args.tokenIdentifier))
       .unique();
-    if (!user) throw appError("NOT_FOUND", `No user with email ${args.email} has signed in yet.`);
-    await ctx.db.patch(user._id, { role: args.role });
+    if (!user) throw appError("NOT_FOUND", "That account hasn't signed in to LendLoop yet.");
+    if (user.role !== args.role) {
+      await ctx.db.patch(user._id, { role: args.role });
+      await recordAudit(ctx, { action: "role.changed", userId: user._id, detail: `${user.role} → ${args.role}` });
+    }
     return { userId: user._id, role: args.role };
   },
 });

@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  auditAction,
   automationEvent,
   automationKind,
   recipient,
@@ -24,6 +25,17 @@ export default defineSchema({
   })
     .index("by_token", ["tokenIdentifier"])
     .index("by_email", ["email"]),
+
+  // Append-only record of privileged changes: who did what to whom. Nothing
+  // updates or deletes these rows. `actorId` is empty for operator changes made
+  // with the deployment key (pnpm set-role), which have no signed-in user.
+  auditLog: defineTable({
+    action: auditAction,
+    actorId: v.optional(v.id("users")),
+    userId: v.optional(v.id("users")),
+    toolId: v.optional(v.id("tools")),
+    detail: v.optional(v.string()),
+  }),
 
   // Listings are soft-deleted so loan history (and the admin view) stays intact.
   // The catalogue indexes include deletedAt, so `eq("deletedAt", undefined)`

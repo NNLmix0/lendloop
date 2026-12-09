@@ -51,6 +51,10 @@ export const automationStatus = v.union(
   v.literal("skipped"),
 );
 
+/** Privileged changes recorded in the audit log. */
+export const AUDIT_ACTIONS = ["trusted_lender.granted", "trusted_lender.revoked", "role.changed", "listing.removed"] as const;
+export const auditAction = v.union(...AUDIT_ACTIONS.map((a) => v.literal(a)));
+
 export type ToolCategory = Infer<typeof toolCategory>;
 export type ToolCondition = Infer<typeof toolCondition>;
 export type RequestStatus = Infer<typeof requestStatus>;
@@ -59,6 +63,7 @@ export type NotificationEvent = Infer<typeof notificationEvent>;
 export type AutomationEvent = Infer<typeof automationEvent>;
 export type AutomationKind = Infer<typeof automationKind>;
 export type AutomationStatus = Infer<typeof automationStatus>;
+export type AuditAction = Infer<typeof auditAction>;
 
 export const LIMITS = {
   nameMin: 2,

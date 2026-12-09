@@ -22,6 +22,7 @@ import { plural, timeAgo } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
 import { api } from "../../../../convex/_generated/api";
+import type { AuditAction } from "../../../../convex/lib/validators";
 
 export default function AdminPage() {
   return (
@@ -32,12 +33,12 @@ export default function AdminPage() {
 }
 
 function Admin() {
-  const [tab, setTab] = useState<"loans" | "users">("loans");
+  const [tab, setTab] = useState<"loans" | "users" | "audit">("loans");
   return (
     <>
       <PageHeader
         title="Admin"
-        description="All loans across the neighbourhood, and who is a Trusted Lender."
+        description="All loans across the neighbourhood, who is a Trusted Lender, and a log of admin changes."
         action={
           <Link href="/tools" className="text-sm text-brand-700 underline">
             Moderate listings in All tools
@@ -45,22 +46,28 @@ function Admin() {
         }
       />
       <div className="mb-6 inline-flex rounded-lg border border-stone-200 bg-white p-1" role="group" aria-label="View">
-        {(["loans", "users"] as const).map((t) => (
+        {(
+          [
+            ["loans", "Loans"],
+            ["users", "Users"],
+            ["audit", "Audit log"],
+          ] as const
+        ).map(([t, label]) => (
           <button
             key={t}
             type="button"
             aria-pressed={tab === t}
             onClick={() => setTab(t)}
             className={cx(
-              "rounded-md px-4 py-1.5 text-sm capitalize focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600",
+              "rounded-md px-4 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600",
               tab === t ? "bg-stone-900 text-white" : "text-stone-600 hover:text-stone-900",
             )}
           >
-            {t}
+            {label}
           </button>
         ))}
       </div>
-      {tab === "loans" ? <Loans /> : <Users />}
+      {tab === "loans" ? <Loans /> : tab === "users" ? <Users /> : <AuditLog />}
     </>
   );
 }
@@ -158,6 +165,42 @@ function Users() {
             ))}
           </tbody>
         </table>
+      </Card>
+      <LoadMore status={page.status} loadMore={page.loadMore} />
+    </>
+  );
+}
+
+const AUDIT_TEXT: Record<AuditAction, string> = {
+  "trusted_lender.granted": "marked as Trusted Lender",
+  "trusted_lender.revoked": "no longer a Trusted Lender",
+  "role.changed": "role changed",
+  "listing.removed": "listing removed",
+};
+
+function AuditLog() {
+  const page = usePaginatedQuery(api.audit.list, {}, { initialNumItems: PAGE_SIZE });
+  if (page.status === "LoadingFirstPage") return <Spinner />;
+  if (page.results.length === 0) {
+    return <EmptyState title="No admin changes yet">Trusted Lender changes, role changes and removed listings show up here.</EmptyState>;
+  }
+  return (
+    <>
+      <Card flush>
+        <ul className="divide-y divide-stone-100 text-sm">
+          {page.results.map((e) => (
+            <li key={e._id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-3">
+              <span className="text-stone-900">
+                <span className="font-medium">{e.user ?? "Unknown user"}</span>: {AUDIT_TEXT[e.action]}
+                {e.tool && <> · {e.tool}</>}
+                {e.detail && <span className="text-stone-600"> · {e.detail}</span>}
+              </span>
+              <span className="text-xs whitespace-nowrap text-stone-600">
+                by {e.actor ?? "operator (CLI)"} · {timeAgo(e.at)}
+              </span>
+            </li>
+          ))}
+        </ul>
       </Card>
       <LoadMore status={page.status} loadMore={page.loadMore} />
     </>

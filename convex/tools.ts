@@ -2,6 +2,7 @@ import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
+import { recordAudit } from "./lib/audit";
 import { assertCanDeleteTool, assertToolOwner, isAdmin, publicName, requireUser } from "./lib/auth";
 import { todayUtc, viewDate } from "./lib/dates";
 import { appError } from "./lib/errors";
@@ -215,6 +216,16 @@ export const remove = mutation({
     for (const request of open) {
       await ctx.db.patch(request._id, { status: "cancelled", decidedAt: Date.now() });
       await notify(ctx, request._id, "request.cancelled", "borrower");
+    }
+    // An owner deleting their own listing is ordinary use; an admin removing someone else's is moderation.
+    if (tool.ownerId !== viewer._id) {
+      await recordAudit(ctx, {
+        action: "listing.removed",
+        actorId: viewer._id,
+        userId: tool.ownerId,
+        toolId,
+        detail: open.length > 0 ? `${open.length} open request(s) cancelled` : undefined,
+      });
     }
     // The photo goes with the listing; the row stays only so loan history keeps its name.
     if (tool.photoId) await ctx.storage.delete(tool.photoId);

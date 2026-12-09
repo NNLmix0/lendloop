@@ -176,7 +176,18 @@ describe("admin-only features", () => {
   it("creates every new user as a regular user; only an operator can promote", async () => {
     const { t, mallory } = await world();
     expect((await mallory.as.query(api.users.me, {}))?.role).toBe("user");
-    await t.mutation(internal.users.setRole, { email: mallory.email, role: "admin" });
+    const row = await t.run((ctx) => ctx.db.get(mallory.id));
+    await t.mutation(internal.users.setRole, { tokenIdentifier: row!.tokenIdentifier, role: "admin" });
     expect((await mallory.as.query(api.users.me, {}))?.role).toBe("admin");
+  });
+
+  it("promotes an exact account, never whoever claims an email address", async () => {
+    const { t, mallory } = await world();
+    // Mallory's profile says she is the admin's address; set-role targets a Clerk account, not an email.
+    await t.run((ctx) => ctx.db.patch(mallory.id, { email: "ada@example.com" }));
+    expect(await errorCode(t.mutation(internal.users.setRole, { tokenIdentifier: "unknown|user", role: "admin" }))).toBe(
+      "NOT_FOUND",
+    );
+    expect((await mallory.as.query(api.users.me, {}))?.role).toBe("user");
   });
 });
