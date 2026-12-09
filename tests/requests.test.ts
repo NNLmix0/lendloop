@@ -139,10 +139,13 @@ describe("borrow request lifecycle", () => {
       await errorCode(carol.as.mutation(api.requests.create, { toolId, startDate: isoDate(0), endDate: isoDate(1) })),
     ).toBe("CONFLICT");
     await carol.as.mutation(api.requests.create, { toolId, startDate: isoDate(7), endDate: isoDate(8) });
-    // The borrower who still has it can't queue another loan of it.
+    // The borrower who still has it can't queue another loan of it, and isn't offered to.
     expect(
       await errorCode(bob.as.mutation(api.requests.create, { toolId, startDate: isoDate(7), endDate: isoDate(8) })),
     ).toBe("CONFLICT");
+    const [forBob] = (await bob.as.query(api.tools.list, firstPage)).page;
+    const [forCarol] = (await carol.as.query(api.tools.list, firstPage)).page;
+    expect([forBob.mustReturnFirst, forCarol.mustReturnFirst]).toEqual([true, false]);
   });
 
   it("re-runs read queries with the client's date, within a day of the server's", async () => {

@@ -124,6 +124,18 @@ export function findOverlap(
   );
 }
 
+/**
+ * The borrower's own approved loan of this tool that is past due. They still
+ * have the tool, so asking for it again would only queue a second loan of it.
+ */
+export function overdueLoanHeldBy(
+  borrowerId: Doc<"users">["_id"],
+  loans: Doc<"requests">[],
+  today: string,
+): Doc<"requests"> | undefined {
+  return loans.find((loan) => loan.borrowerId === borrowerId && loan.endDate < today);
+}
+
 export type Availability =
   | { status: "available" }
   | { status: "on_loan"; until: string; overdue: boolean };

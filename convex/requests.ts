@@ -22,6 +22,7 @@ import {
   canDecline,
   canMarkReturned,
   findOverlap,
+  overdueLoanHeldBy,
   validateMessage,
   validateRequestDates,
 } from "./lib/rules";
@@ -109,8 +110,7 @@ export const create = mutation({
     const message = validateMessage(args.message);
 
     const loans = await approvedLoans(ctx, tool._id);
-    // Asking again for a tool you still haven't returned would only queue a second loan of it.
-    if (loans.some((loan) => loan.borrowerId === viewer._id && loan.endDate < today)) {
+    if (overdueLoanHeldBy(viewer._id, loans, today)) {
       throw appError("CONFLICT", "You still have this tool from an earlier loan. Return it first.");
     }
     const clash = findOverlap(args, loans, today);

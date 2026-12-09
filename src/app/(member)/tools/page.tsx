@@ -192,7 +192,9 @@ function ToolCard({ tool }: { tool: ToolView }) {
                 onConfirm={() => run(tool._id, () => remove({ toolId: tool._id }), `Removed ${tool.name}`)}
               />
             )}
-            {tool.isMine ? null : tool.myPendingRequest ? (
+            {tool.isMine ? null : tool.mustReturnFirst ? (
+              <Badge tone="red">With you, overdue</Badge>
+            ) : tool.myPendingRequest ? (
               <Badge tone="amber">
                 Requested {formatRange(tool.myPendingRequest.startDate, tool.myPendingRequest.endDate)}
               </Badge>

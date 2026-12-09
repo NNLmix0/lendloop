@@ -10,7 +10,7 @@ import { notify } from "./lib/notify";
 import { assertUsablePhoto, photoUrl } from "./lib/photos";
 import { clampPage, cleanSearch } from "./lib/paging";
 import { enforceRateLimit } from "./lib/rateLimits";
-import { availabilityOf, upcomingBookings, validateToolInput } from "./lib/rules";
+import { availabilityOf, overdueLoanHeldBy, upcomingBookings, validateToolInput } from "./lib/rules";
 import { LIMITS, toolCategory, toolCondition } from "./lib/validators";
 
 const toolFields = {
@@ -101,6 +101,8 @@ async function catalogueEntry(ctx: QueryCtx, tool: Doc<"tools">, viewer: Doc<"us
     availability: availabilityOf(loans, today),
     bookings: upcomingBookings(loans, today),
     myPendingRequest: myPending ? { startDate: myPending.startDate, endDate: myPending.endDate } : null,
+    // The server refuses a new request while the viewer still has this tool overdue.
+    mustReturnFirst: overdueLoanHeldBy(viewer._id, loans, today) !== undefined,
   };
 }
 
