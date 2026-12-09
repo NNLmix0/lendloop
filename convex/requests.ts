@@ -1,6 +1,6 @@
-import { paginationOptsValidator } from "convex/server";
+import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import {
   assertRequestBorrower,
@@ -227,88 +227,71 @@ export const markReturned = mutation({
 const viewArgs = { today: v.optional(v.string()) };
 const pagedViewArgs = { paginationOpts: paginationOptsValidator, ...viewArgs };
 
+// "My requests" and "Incoming requests" are the same two lists seen from either
+// side of a request: the open part in full, the finished part a page at a time.
+type Side = "borrower" | "owner";
+
+function bySide(ctx: QueryCtx, side: Side, userId: Id<"users">, status?: "pending" | "approved") {
+  const requests = ctx.db.query("requests");
+  if (side === "borrower") {
+    return status
+      ? requests.withIndex("by_borrower_status", (q) => q.eq("borrowerId", userId).eq("status", status))
+      : requests.withIndex("by_borrower", (q) => q.eq("borrowerId", userId));
+  }
+  return status
+    ? requests.withIndex("by_owner_status", (q) => q.eq("ownerId", userId).eq("status", status))
+    : requests.withIndex("by_owner", (q) => q.eq("ownerId", userId));
+}
+
 /**
- * "My requests", the part still in play: requests waiting for an answer and
- * loans (with me now or coming up). Complete rather than paged, like incoming,
- * so a loan I still have is never hidden behind "Show more"; finished requests
- * move to mineHistory.
+ * Pending requests and approved loans (now or upcoming), newest first. Complete
+ * rather than paged, so nothing waiting on the viewer is ever hidden behind
+ * "Show more"; it stays small because finished requests leave it.
  */
+async function openRequests(ctx: QueryCtx, side: Side, today: string) {
+  const viewer = await requireUser(ctx);
+  const withStatus = (status: "pending" | "approved") =>
+    bySide(ctx, side, viewer._id, status).order("desc").take(ACTIVE_REQUESTS_LIMIT);
+  const [pending, approved] = await Promise.all([withStatus("pending"), withStatus("approved")]);
+  const open = [...pending, ...approved].sort((a, b) => b._creationTime - a._creationTime);
+  return Promise.all(open.map((r) => present(ctx, r, { today, viewer: side })));
+}
+
+/** Declined, cancelled and returned requests, newest first, a page at a time. */
+async function finishedRequests(ctx: QueryCtx, side: Side, today: string, paginationOpts: PaginationOptions) {
+  const viewer = await requireUser(ctx);
+  const result = await bySide(ctx, side, viewer._id)
+    .order("desc")
+    .filter((q) => q.and(q.neq(q.field("status"), "pending"), q.neq(q.field("status"), "approved")))
+    .paginate(clampPage(paginationOpts));
+  return {
+    ...result,
+    page: await Promise.all(result.page.map((r) => present(ctx, r, { today, viewer: side }))),
+  };
+}
+
+/** "My requests": what I asked to borrow that is still in play. */
 export const mine = query({
   args: viewArgs,
-  handler: async (ctx, args) => {
-    const viewer = await requireUser(ctx);
-    const today = viewDate(args.today);
-    const withStatus = (status: "pending" | "approved") =>
-      ctx.db
-        .query("requests")
-        .withIndex("by_borrower_status", (q) => q.eq("borrowerId", viewer._id).eq("status", status))
-        .order("desc")
-        .take(ACTIVE_REQUESTS_LIMIT);
-    const [pending, approved] = await Promise.all([withStatus("pending"), withStatus("approved")]);
-    const open = [...pending, ...approved].sort((a, b) => b._creationTime - a._creationTime);
-    return Promise.all(open.map((r) => present(ctx, r, { today, viewer: "borrower" })));
-  },
+  handler: (ctx, args) => openRequests(ctx, "borrower", viewDate(args.today)),
 });
 
-/** "My requests" history: declined, cancelled and returned, newest first, a page at a time. */
+/** "My requests" history. */
 export const mineHistory = query({
   args: pagedViewArgs,
-  handler: async (ctx, args) => {
-    const viewer = await requireUser(ctx);
-    const today = viewDate(args.today);
-    const result = await ctx.db
-      .query("requests")
-      .withIndex("by_borrower", (q) => q.eq("borrowerId", viewer._id))
-      .order("desc")
-      .filter((q) => q.and(q.neq(q.field("status"), "pending"), q.neq(q.field("status"), "approved")))
-      .paginate(clampPage(args.paginationOpts));
-    return {
-      ...result,
-      page: await Promise.all(result.page.map((r) => present(ctx, r, { today, viewer: "borrower" }))),
-    };
-  },
+  handler: (ctx, args) => finishedRequests(ctx, "borrower", viewDate(args.today), args.paginationOpts),
 });
 
-/**
- * "Incoming requests", the part that needs action: pending requests and loans
- * (out now or upcoming) for tools I own. Complete rather than paged, so nothing
- * waiting for an answer is ever hidden behind "Show more"; it stays small
- * because finished requests move to incomingHistory.
- */
+/** "Incoming requests": requests for my tools that need an answer, and my loans out now or upcoming. */
 export const incoming = query({
   args: viewArgs,
-  handler: async (ctx, args) => {
-    const viewer = await requireUser(ctx);
-    const today = viewDate(args.today);
-    const withStatus = (status: "pending" | "approved") =>
-      ctx.db
-        .query("requests")
-        .withIndex("by_owner_status", (q) => q.eq("ownerId", viewer._id).eq("status", status))
-        .order("desc")
-        .take(ACTIVE_REQUESTS_LIMIT);
-    const [pending, approved] = await Promise.all([withStatus("pending"), withStatus("approved")]);
-    const open = [...pending, ...approved].sort((a, b) => b._creationTime - a._creationTime);
-    return Promise.all(open.map((r) => present(ctx, r, { today, viewer: "owner" })));
-  },
+  handler: (ctx, args) => openRequests(ctx, "owner", viewDate(args.today)),
 });
 
-/** "Incoming requests" history: declined, cancelled and returned, newest first, a page at a time. */
+/** "Incoming requests" history. */
 export const incomingHistory = query({
   args: pagedViewArgs,
-  handler: async (ctx, args) => {
-    const viewer = await requireUser(ctx);
-    const today = viewDate(args.today);
-    const result = await ctx.db
-      .query("requests")
-      .withIndex("by_owner", (q) => q.eq("ownerId", viewer._id))
-      .order("desc")
-      .filter((q) => q.and(q.neq(q.field("status"), "pending"), q.neq(q.field("status"), "approved")))
-      .paginate(clampPage(args.paginationOpts));
-    return {
-      ...result,
-      page: await Promise.all(result.page.map((r) => present(ctx, r, { today, viewer: "owner" }))),
-    };
-  },
+  handler: (ctx, args) => finishedRequests(ctx, "owner", viewDate(args.today), args.paginationOpts),
 });
 
 /** Admin: loans on loan now or returned, with automation details, latest due date first, a page at a time. */

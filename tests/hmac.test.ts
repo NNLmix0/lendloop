@@ -38,7 +38,7 @@ describe("HMAC signing", () => {
 
   it("rejects a signature replayed against another endpoint or method", async () => {
     const h = await signed();
-    expect(await verify(secret, { ...request, ...h, path: "/automation/overdue-loans" }, now)).toMatchObject({ ok: false });
+    expect(await verify(secret, { ...request, ...h, path: "/automation/reminders/claim" }, now)).toMatchObject({ ok: false });
     expect(await verify(secret, { ...request, ...h, method: "PUT" }, now)).toMatchObject({ ok: false });
   });
 

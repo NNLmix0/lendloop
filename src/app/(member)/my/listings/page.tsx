@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery } from "convex/react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AuthGate } from "@/components/auth-gate";
@@ -40,9 +41,13 @@ function MyListings() {
   const tools = useQuery(api.tools.myListings, { today });
   const remove = useMutation(api.tools.remove);
   // "List a tool" elsewhere in the app links here with ?new to open the form straight away.
-  const [editing, setEditing] = useState<Id<"tools"> | "new" | null>(() =>
-    new URLSearchParams(window.location.search).has("new") ? "new" : null,
-  );
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const [editing, setEditing] = useState<Id<"tools"> | "new" | null>(() => (searchParams.has("new") ? "new" : null));
+  const closeNew = () => {
+    setEditing(null);
+    if (searchParams.has("new")) router.replace("/my/listings");
+  };
   const { run } = useRunner();
 
   return (
@@ -55,7 +60,7 @@ function MyListings() {
       {editing === "new" && (
         <Card className="mb-6">
           <h2 className="mb-4 font-semibold">New listing</h2>
-          <ToolForm onDone={() => setEditing(null)} />
+          <ToolForm onDone={closeNew} />
         </Card>
       )}
       {tools === undefined ? (

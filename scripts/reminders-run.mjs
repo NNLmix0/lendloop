@@ -1,4 +1,4 @@
-// Runs the overdue-reminder workflow now instead of waiting for its 09:00 UTC schedule.
+// Runs the overdue-reminder workflow now instead of waiting for its daily 09:00 schedule (in the TZ set in .env, UTC by default).
 //   pnpm reminders:run
 import { execFileSync } from "node:child_process";
 

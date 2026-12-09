@@ -8,7 +8,8 @@ import type { ToolCategory, ToolCondition } from "./lib/validators";
 
 // Demo data for local development. Internal only, so it can't be called from a
 // browser. `pnpm seed` (scripts/seed.mjs) creates the Clerk demo accounts and
-// then calls seed:demo with them. Everything here is idempotent.
+// then calls seed:demo with them. seed:demo is idempotent; overdueLoan adds a
+// new overdue loan on every call, on purpose.
 
 type ToolSeed = { name: string; category: ToolCategory; condition: ToolCondition; description: string };
 
