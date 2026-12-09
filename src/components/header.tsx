@@ -64,7 +64,8 @@ export function Header() {
         </Unauthenticated>
       </div>
       <Authenticated>
-        <nav className="flex gap-1 overflow-x-auto border-t border-stone-100 px-4 py-2 md:hidden" aria-label="Main">
+        {/* Wraps instead of scrolling sideways, so no link sits hidden past the edge of a phone screen. */}
+        <nav className="flex flex-wrap gap-1 border-t border-stone-100 px-4 py-2 md:hidden" aria-label="Main">
           {links.map((link) => (
             <Link
               key={link.href}
