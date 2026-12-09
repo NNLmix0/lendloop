@@ -8,7 +8,7 @@ import { Button, EmptyState, LoadMore, PAGE_SIZE, PageHeader, SkeletonCards } fr
 import { formatDay, plural } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
-import { api } from "../../../../convex/_generated/api";
+import { api } from "../../../../../convex/_generated/api";
 
 export default function IncomingPage() {
   return (

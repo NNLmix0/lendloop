@@ -1,15 +1,11 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { contentSecurityPolicy, newNonce } from "./lib/csp";
 
-// Signed-out visitors only see the landing page. This is a UX guard (redirect
-// to sign-in); the real authorisation happens in every Convex function.
-const isProtected = createRouteMatcher(["/tools(.*)", "/my(.*)", "/admin(.*)"]);
-
+// clerkMiddleware gives pages their auth context; the sign-in check itself is
+// in src/app/(member)/layout.tsx, next to the pages it guards.
 export default clerkMiddleware(
-  async (auth, req) => {
-    if (isProtected(req)) await auth.protect();
-
+  async (_auth, req) => {
     // A fresh nonce per page. Next reads it from the request's CSP header while
     // rendering and puts it on its scripts; Clerk reads x-nonce for its own.
     const nonce = newNonce();

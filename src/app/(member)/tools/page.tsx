@@ -26,8 +26,8 @@ import { formatRange } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
 import { useDebounced } from "@/lib/use-debounced";
-import { api } from "../../../convex/_generated/api";
-import { TOOL_CATEGORIES, type ToolCategory } from "../../../convex/lib/validators";
+import { api } from "../../../../convex/_generated/api";
+import { TOOL_CATEGORIES, type ToolCategory } from "../../../../convex/lib/validators";
 
 type ToolView = PaginatedQueryItem<typeof api.tools.list>;
 

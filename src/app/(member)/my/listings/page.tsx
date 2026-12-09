@@ -14,15 +14,15 @@ import { plural } from "@/lib/format";
 import { preparePhoto, uploadPhoto } from "@/lib/photo";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
-import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
+import { api } from "../../../../../convex/_generated/api";
+import type { Id } from "../../../../../convex/_generated/dataModel";
 import {
   LIMITS,
   TOOL_CATEGORIES,
   TOOL_CONDITIONS,
   type ToolCategory,
   type ToolCondition,
-} from "../../../../convex/lib/validators";
+} from "../../../../../convex/lib/validators";
 
 type Draft = { name: string; category: ToolCategory; condition: ToolCondition; description: string };
 const EMPTY: Draft = { name: "", category: "Power tools", condition: "good", description: "" };

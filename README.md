@@ -133,6 +133,7 @@ Secrets live in three places, and none of them are committed (`.env*` is git-ign
 | | `NEXT_PUBLIC_CONVEX_URL` | Convex URL for the browser |
 | | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk |
 | | `CLERK_JWT_ISSUER_DOMAIN` | Clerk Frontend API URL; copied into Convex |
+| | `NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED` | `1`: no usage telemetry from Clerk's server SDK |
 | Convex deployment env (set by `bootstrap`) | `CLERK_JWT_ISSUER_DOMAIN` | Used by `convex/auth.config.ts` to validate Clerk JWTs |
 | | `LENDLOOP_CONVEX_TO_N8N_SECRET`, `LENDLOOP_N8N_TO_CONVEX_SECRET` | Same values as in `.env` |
 | | `N8N_REQUEST_WEBHOOK_URL` | `http://n8n:5678/webhook/lendloop-request-events` |
@@ -158,8 +159,8 @@ flowchart LR
 ```
 
 - **Next.js** only renders UI. Every read and write is a Convex function, so there is no API layer
-  in Next to secure. `src/proxy.ts` (Next 16's middleware) redirects signed-out visitors away from
-  private pages. That's a UX convenience; the actual authorisation is in Convex.
+  in Next to secure. A server layout over the private pages (`src/app/(member)/layout.tsx`) sends
+  signed-out visitors to sign-in. That's a UX convenience; the actual authorisation is in Convex.
 - **Clerk** issues the session JWT (`aud: "convex"`, plus email and name claims). Convex validates it on
   every call (`convex/auth.config.ts`); `ctx.auth.getUserIdentity()` is the only source of "who is calling".
 - **Convex** holds the data and all business rules. On first sign-in the client calls `users.store`,
@@ -418,10 +419,11 @@ convex/                 backend (Convex functions run here)
   lib/                  auth (RBAC), hmac, rules (pure business logic), dates, events (idempotent upsert),
                         notify (outbox), paging, photos, rateLimits, validators, errors
 src/
-  app/                  pages: / (public), /tools, /my/listings, /my/requests, /my/incoming, /admin, /sign-in, /sign-up
+  app/                  pages: / (public), /sign-in, /sign-up
+    (member)/           /tools, /my/listings, /my/requests, /my/incoming, /admin, behind a sign-in check
   components/           UI pieces (request card with automation activity, forms, badges)
   lib/                  current-user context, clock hooks, formatting
-  proxy.ts              Clerk route protection and the per-request CSP nonce (Next 16 "proxy", formerly middleware)
+  proxy.ts              Clerk auth context and the per-request CSP nonce (Next 16 "proxy", formerly middleware)
 n8n/
   workflows/            exported workflows (no secrets)
   credentials/          SMTP credential for Mailpit (host/port only, no password)

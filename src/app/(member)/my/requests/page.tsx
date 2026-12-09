@@ -7,7 +7,7 @@ import { RequestCard } from "@/components/request-card";
 import { Button, EmptyState, LoadMore, PAGE_SIZE, PageHeader, SkeletonCards } from "@/components/ui";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
-import { api } from "../../../../convex/_generated/api";
+import { api } from "../../../../../convex/_generated/api";
 
 export default function MyRequestsPage() {
   return (

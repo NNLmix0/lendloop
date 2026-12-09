@@ -21,7 +21,7 @@ import {
 import { plural, timeAgo } from "@/lib/format";
 import { useRunner } from "@/lib/use-action";
 import { useUtcToday } from "@/lib/use-clock";
-import { api } from "../../../convex/_generated/api";
+import { api } from "../../../../convex/_generated/api";
 
 export default function AdminPage() {
   return (
