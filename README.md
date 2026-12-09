@@ -11,6 +11,38 @@ the notification emails and a daily overdue reminder, and reports back to the ap
 **Stack:** Next.js 16 (App Router) + TypeScript · Clerk (auth) · Convex (data + backend logic) ·
 n8n (automation, self-hosted in Docker) · Mailpit (local inbox for the emails n8n sends).
 
+**Setup:** about 10 minutes from a clean clone. One free Clerk account (3 minutes), then five commands;
+most of the wait is the first Docker image pull. No Convex or n8n account is needed.
+
+## At a glance
+
+- **RBAC lives in Convex, not the UI.** Every public function checks the caller's role and ownership,
+  and the list queries hand the UI the server's own `can` flags, so it never offers a button the server
+  would refuse.
+- **HMAC in both directions,** with a separate key per direction. It signs method, path, timestamp and
+  the raw body, compares in constant time and fails closed. A test runs the n8n Code-node code against
+  the Convex implementation.
+- **Guarded against lost and duplicate emails.** Notifications are queued inside the mutation that changes the status
+  (transactional outbox), only Convex retries, n8n dedupes on `eventId`, and overdue reminders are
+  claimed before they are sent, with an idempotent write-back.
+- **Failures are visible:** on the request card ("delivery failed, retrying"), to admins (HTTP status,
+  attempt number), and as an ops email from the n8n error workflow.
+- **Data minimisation:** n8n gets first names, one email and the tool name; neighbours see first names
+  only; emails are shared only between the two parties of an approved loan; saved n8n runs are deleted
+  after 3 days.
+- **Audit trail:** Trusted Lender changes, role changes and admin removals are recorded with who did
+  them, in the same transaction as the change.
+- **Self-hosted Convex,** so the whole Convex ↔ n8n loop runs in one Docker network without a tunnel.
+  The Vitest suites (RBAC, HMAC, idempotency, retries, the exported workflow JSON) run in CI.
+
+| Public page | All tools (signed in as Bob) |
+| --- | --- |
+| ![Public page with the tagline and the sign-in button](docs/screenshots/landing.png) | ![All tools with availability, category filters and a pending request](docs/screenshots/all-tools.png) |
+| **Incoming requests (Alice)** | **My requests (Bob): an overdue loan and the reminder n8n sent** |
+| ![Incoming requests with Approve and Decline and the email activity line](docs/screenshots/incoming.png) | ![My requests grouped into With you now, Waiting for a reply and history](docs/screenshots/my-requests.png) |
+
+The overdue reminder itself, as it arrives in Mailpit: [reminder-email.png](docs/screenshots/reminder-email.png).
+
 ---
 
 ## Contents
@@ -20,6 +52,7 @@ n8n (automation, self-hosted in Docker) · Mailpit (local inbox for the emails n
 - [Architecture](#architecture)
 - [n8n workflows](#n8n-workflows)
 - [Security and data minimisation](#security-and-data-minimisation)
+- [Rate limits](#rate-limits)
 - [Reliability](#reliability)
 - [Tests](#tests)
 - [Project layout](#project-layout)
@@ -43,7 +76,8 @@ n8n (automation, self-hosted in Docker) · Mailpit (local inbox for the emails n
    (email verification code).
 2. **Integrations → Convex → Activate.** This adds `aud: "convex"` to Clerk's session token, which is
    what Convex checks. Copy the **Frontend API URL** it shows.
-3. **Sessions → Customize session token**, add the profile claims Convex reads on first sign-in, and save:
+3. **Sessions → Customize session token.** The integration put `aud` in this JSON; keep it, add the
+   profile claims Convex reads on first sign-in, and save:
    ```json
    {
      "aud": "convex",
@@ -73,7 +107,7 @@ changing them. It generates `.env` (Docker secrets) and the Convex admin key for
 | --- | --- |
 | App | http://localhost:3000 |
 | Mailpit: every email n8n sends lands here | http://localhost:8025 |
-| n8n editor (create the owner account on first visit; until then any local process could claim it) | http://localhost:5678 |
+| n8n editor (to look at the workflows; it asks you to create a local owner account on first visit) | http://localhost:5678 |
 | Convex dashboard (log in with the admin key from `.env.local`) | http://localhost:6791 |
 
 All ports are bound to `127.0.0.1` only.
@@ -87,7 +121,7 @@ inbox: sign in with the email and the fixed verification code **424242**.
 | --- | --- | --- |
 | `alice+clerk_test@example.com` | lender | two listings and a pending request from Bob in **Incoming requests** |
 | `bob+clerk_test@example.com` | borrower | an overdue loan (Tile cutter) and the request to Alice |
-| `admin+clerk_test@example.com` | admin | **Admin**: all loans, Trusted Lender switch, remove any listing |
+| `admin+clerk_test@example.com` | admin | **Admin**: all loans, users and the Trusted Lender switch, the audit log; *Remove (admin)* on any listing in All tools |
 
 To switch accounts without typing the code, print a one-time sign-in link (valid for 5 minutes):
 
@@ -111,7 +145,8 @@ Anyone can also sign up with their own email; new accounts always start as a reg
    shows **Overdue reminder sent to you just now**. Run it again: nothing is re-sent. To give any other
    signed-in account an overdue loan: `pnpm overdue-loan you@example.com`.
 4. **Roles** can't be changed from the browser, only by an operator with the deployment admin key:
-   `pnpm set-role you@example.com admin` (or `user`).
+   `pnpm set-role you@example.com admin` (or `user`). It looks the address up in Clerk, accepts it only
+   if Clerk has verified it, and the change shows up in the admin *Audit log*.
 
 To start over: `docker compose down -v` deletes all data; then `pnpm bootstrap && pnpm seed`.
 
@@ -129,6 +164,7 @@ Secrets live in three places, and none of them are committed (`.env*` is git-ign
 | | `LENDLOOP_N8N_TO_CONVEX_SECRET` | HMAC key: n8n signs calls, Convex verifies |
 | | `TZ` | Timezone of the 09:00 reminder schedule (default `UTC`) |
 | | `LENDLOOP_APP_URL`, `LENDLOOP_ALERT_EMAIL` | Links in emails; where failure alerts go |
+| `docker-compose.yml` (fixed) | `LENDLOOP_CONVEX_SITE_URL` | `http://convex:3211`: where n8n reaches Convex's HTTP endpoints |
 | `.env.local` (Next.js + Convex CLI) | `CONVEX_SELF_HOSTED_URL`, `CONVEX_SELF_HOSTED_ADMIN_KEY` | Lets the Convex CLI deploy to the local backend |
 | | `NEXT_PUBLIC_CONVEX_URL` | Convex URL for the browser |
 | | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk |
@@ -178,6 +214,7 @@ flowchart LR
 | `tools` | `ownerId`, `name`, `category`, `condition`, `description`, `deletedAt?` | Soft delete keeps loan history intact; catalogue indexes skip deleted rows |
 | `requests` | `toolId`, `ownerId`, `borrowerId`, `startDate`, `endDate`, `status` | An approved request **is** the loan. `ownerId` is denormalised for fast "incoming" lists and RBAC |
 | `automationEvents` | `requestId`, `kind`, `event`, `recipient`, `status`, `attempts`, `dedupeKey` | What the automation did and for whom; unique `dedupeKey` makes writes idempotent |
+| `auditLog` | `action`, `actorId?`, `userId?`, `toolId?`, `detail?` | Append-only record of privileged changes; no actor means an operator change from the CLI |
 
 ```mermaid
 stateDiagram-v2
@@ -205,6 +242,7 @@ today. An overdue loan that hasn't been returned still blocks bookings that over
 | Cancel a request or upcoming loan | | only their own | only their own |
 | See the other party's email | | only on their own approved loan | only on their own approved loan |
 | See all loans and users (with emails); set Trusted Lender | | | ✓ |
+| Read the audit log | | | ✓ |
 | Change roles | | | operator only (`pnpm set-role`, an `internal` mutation) |
 
 Admins are deliberately not allowed to approve or return loans on someone else's behalf. That's
@@ -248,7 +286,7 @@ Example payload, which is all n8n ever sees:
   "recipient": { "role": "borrower", "name": "Bob", "email": "bob@example.com" },
   "counterpart": { "name": "Alice" },
   "tool": { "name": "Cordless drill" },
-  "request": { "startDate": "2026-12-09", "endDate": "2026-12-11", "status": "approved" },
+  "request": { "startDate": "2026-12-09", "endDate": "2026-12-11", "dates": "9 Dec – 11 Dec", "status": "approved" },
   "link": "http://localhost:3000/my/requests",
   "delivery": { "attempt": 1, "maxAttempts": 5 }
 }
@@ -291,8 +329,14 @@ workflow, failing node, error and a link to the execution.
 
 - **Authorisation lives in Convex.** Each public function starts with `requireUser` / `requireAdmin` and
   checks ownership (`assertToolOwner`, `assertRequestOwner`, …). The owner of a new listing is always
-  the caller, never a client argument. Role changes are `internal` and can't be called from a browser.
-  Tests call the functions directly, the way a hostile client would.
+  the caller, never a client argument. Role changes are `internal` and can't be called from a browser;
+  `pnpm set-role` targets one exact Clerk account and only accepts an email address Clerk has verified,
+  so signing up with someone else's address gets you nothing. Tests call the functions directly, the
+  way a hostile client would.
+- **Audit trail** (`auditLog`, admin *Audit log* tab). Granting or revoking Trusted Lender, changing a
+  role and an admin removing someone else's listing each write a row in the same transaction as the
+  change: who, to whom, when, and details such as how many open requests the removal cancelled. Rows are
+  never updated or deleted. An owner deleting their own listing is ordinary use and isn't logged.
 - **HMAC in both directions** (`convex/lib/hmac.ts`, mirrored in the n8n Code nodes):
   `sha256=HMAC_SHA256(secret, "<timestamp>.<METHOD>.<path>.<body>")`. Signing method and path stops a
   captured signature from being replayed on another endpoint; the ±5-minute timestamp window limits
@@ -302,6 +346,8 @@ workflow, failing node, error and a link to the execution.
   SMTP server is an n8n credential. A test scans the exported JSON for anything key-shaped.
 - **Minimal data to n8n:** recipient first name + email, the other party's first name, tool name, dates,
   status and a link. No user ids, no other emails, and not the free-text message the borrower wrote.
+  n8n saves each run with the data it handled, so saved executions are deleted after 72 hours
+  (`EXECUTIONS_DATA_MAX_AGE` in `docker-compose.yml`): long enough to debug a failed run.
 - **Minimal data to users:** other neighbours are shown by first name only. The one exception: once a
   loan is approved, its lender and borrower see each other's email on that loan, so they can arrange
   the handover (tested, including that nobody else does). Only admins see the user list with emails.
@@ -325,7 +371,8 @@ workflow, failing node, error and a link to the execution.
   doesn't publish its GPS location. The server accepts JPEG, PNG or WebP up to 5 MB (no SVG, which can
   carry script), refuses a file that another listing already uses, and deletes a photo when it is
   replaced or its listing is deleted. An hourly cron deletes uploads that never got attached. Photo URLs
-  are only returned to signed-in users, like the rest of a listing.
+  are only returned to signed-in users, but a Convex storage URL itself needs no sign-in and lasts until
+  the file is deleted, so a copied link keeps working (see production notes).
 - **One source for permissions.** The predicates in `convex/lib/rules.ts` (`canApprove`, `canCancel`, …)
   are what the mutations enforce, and the list queries return their result as `can`, so the UI never
   re-implements a rule and can't offer a button the server would refuse.
@@ -334,22 +381,13 @@ workflow, failing node, error and a link to the execution.
 - Convex runs with `REDACT_LOGS_TO_CLIENT`; HTTP endpoints log *why* a signature was rejected but only
   return a generic 401. Docker ports listen on `127.0.0.1` only.
 
-### Rate limits (`convex/lib/rateLimits.ts`)
+## Rate limits
 
-The daily and listing caps above limit *how much* one account can do. The rate limits limit *how fast*,
-so a script with a stolen session can't burn through a day's budget in a second, and a lender's inbox
-fills at most at a human pace. They are token buckets per account
-([`@convex-dev/rate-limiter`](https://www.convex.dev/components/rate-limiter)), checked inside the same
-mutation as the write: a call that fails validation rolls its token back, so typos cost nothing.
-
-| Limit | Applies to | Burst | Refill | How the numbers were chosen |
-| --- | --- | --- | --- | --- |
-| `notifyingAction` | request, cancel, approve, decline, mark returned, delete own listing (each emails someone) | 10 | 30 / hour (one every 2 min) | The busiest honest user is a lender with a backlog: clearing 10 pending requests is a burst of 10 clicks. After that, one action every 2 minutes is still faster than anyone reads and answers requests. Worst case for abuse: 10 + 30 = 40 emails in the first hour, then 30 an hour, from one account, instead of thousands a minute |
-| `listingWrite` | create and edit a listing | 10 | 20 / hour | Filling the form takes about 30 s, so 10 in a row is someone listing a whole shed. The 20-listing cap stops accumulation; this stops create/delete churn and edit spam |
-| `photoUpload` | upload URL for a listing photo | 10 | 30 / hour | One photo per listing plus a retry or a changed mind. Each file is at most 5 MB (photos are re-encoded to well under 1 MB in the browser), so one account can park at most ~150 MB an hour, and unattached uploads are deleted within the hour |
-| `adminAction` | remove a listing, change trusted-lender status | 30 | 120 / hour | Moderation comes in sweeps (a spammer's 20 listings at once), so the burst is generous. It still bounds what a hijacked admin session can wipe before someone notices |
-| `profileSync` | `users.store` (runs once per app load) | 5 | 20 / minute | 5 open tabs is the burst; reloading more often than every 3 s is not a person. Past it the name and email simply aren't refreshed from Clerk that time, so the app never breaks on this limit |
-| `badSignature` | HTTP endpoints, only calls with a bad signature | — | 30 / minute, global | n8n never sends a bad signature, and a misconfigured secret produces a handful per run. Past 30 a minute the endpoint answers 429 without logging, so a flood can't fill the logs. Correctly signed calls are never limited, so a forger can't use this to block the real reminders |
+Per-account token buckets (`convex/lib/rateLimits.ts`, checked inside the same mutation as the write)
+limit how fast one account can make work for others: after a burst of 10, at most 30 actions an hour
+that email someone, 20 listing edits and 30 photo uploads; admins get 120 actions an hour, and HTTP
+calls with a bad signature get 429 past 30 a minute. A call that fails validation costs no token. How
+each number was chosen is in [docs/rate-limits.md](docs/rate-limits.md).
 
 Reads are paged on the server too: a client can ask for at most 50 items a page. The open requests on
 *Incoming requests* and *My requests* load in full, so nothing waiting on you hides behind *Show more*,
@@ -358,6 +396,8 @@ but are capped at 200 each, so no single query reads an unbounded list.
 A refused call returns `RATE_LIMITED` with the wait time ("Try again in 2 min."), shown as a toast.
 Reads are not rate limited: they are cached reactive queries and don't send anything. In production a
 per-IP limit at the edge (Vercel / Cloudflare) would sit in front of these for unauthenticated traffic.
+
+---
 
 ## Reliability
 
@@ -393,7 +433,8 @@ GitHub Actions runs the same three plus `pnpm build` on pushes to `main` and on 
 
 | File | Covers |
 | --- | --- |
-| `tests/rbac.test.ts` | Every role boundary: anonymous, owner, other user, admin; public list exposes only name + category; emails shared only between the parties of an approved loan; deleting a listing cancels upcoming loans but keeps one that is out |
+| `tests/rbac.test.ts` | Every role boundary: anonymous, owner, other user, admin; public list exposes only name + category; emails shared only between the parties of an approved loan; deleting a listing cancels upcoming loans but keeps one that is out; roles are set on an exact account, never by email |
+| `tests/audit.test.ts` | Trusted Lender, role and admin-removal changes are logged with their actor (once per real change), an owner's own deletion isn't, and only admins can read the log |
 | `tests/requests.test.ts` | Lifecycle, invalid transitions, date validation, overlap checks (including unreturned overdue loans), auto-reject on approval, stale approvals, cancelling upcoming loans, overdue, client-supplied dates, daily request cap |
 | `tests/hmac.test.ts` | Known vector (checked with `openssl`), tampering, wrong secret, endpoint replay, stale and future timestamps, fail-closed |
 | `tests/automation.test.ts` | Claim and write-back endpoints: signature required, minimal payload, which loans are due, overlapping runs, retried claims (same run), claim expiry, stale claims closed as failed, write-back only for claimed reminders, idempotent write-back, failed→sent |
@@ -415,9 +456,11 @@ convex/                 backend (Convex functions run here)
   users.ts tools.ts requests.ts   public API with RBAC
   notifications.ts      Convex -> n8n webhook: payload, signing, retries
   automation.ts http.ts n8n -> Convex endpoints for reminders (claim, write-back)
+  audit.ts              admin audit log (written by users.ts and tools.ts)
   photos.ts crons.ts    hourly cleanup of photo uploads that never got attached
   seed.ts               demo data (internal)
-  lib/                  auth (RBAC), hmac, rules (pure business logic), dates, events (idempotent upsert),
+  convex.config.ts      Convex components (rate limiter)
+  lib/                  auth (RBAC), audit, hmac, rules (pure business logic), dates, events (idempotent upsert),
                         notify (outbox), paging, photos, rateLimits, validators, errors
 src/
   app/                  pages: / (public), /sign-in, /sign-up
@@ -430,6 +473,7 @@ n8n/
   credentials/          SMTP credential for Mailpit (host/port only, no password)
 scripts/                bootstrap, n8n import/export, demo accounts (seed, sign-in links), set-role, overdue-loan
 tests/                  vitest suites
+docs/                   rate limit reasoning, README screenshots
 docker-compose.yml      Convex backend + dashboard, n8n, Mailpit
 ```
 
@@ -465,8 +509,9 @@ docker-compose.yml      Convex backend + dashboard, n8n, Mailpit
   (accept old + new during rollout); separate keys per environment.
 - **Email:** a real provider (Postmark, SES, Resend) with SPF/DKIM, unsubscribe and notification
   preferences. Respect user consent. Templates in the provider rather than in a Code node.
-- **n8n hardening:** stop exposing `$env` to all nodes (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true`) and use
-  credentials only (for example a custom HMAC credential or an `HTTP Header Auth` + Crypto node). Put the
+- **n8n hardening:** stop exposing `$env` to all nodes (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true`). Today it
+  also hands `N8N_ENCRYPTION_KEY`, which decrypts every stored n8n credential, to anyone who can edit a
+  workflow. Use credentials only (for example a custom HMAC credential or an `HTTP Header Auth` + Crypto node). Put the
   webhook behind the reverse proxy and allow only Convex's egress, plus rate limiting. Move the
   delivered-event cache from workflow static data to Redis (`SET NX`) or an n8n Data Table, so it is
   shared across queue-mode workers and atomic. Static data is saved when an execution ends, so two
@@ -477,8 +522,12 @@ docker-compose.yml      Convex backend + dashboard, n8n, Mailpit
   None of that exists in a production Clerk instance; Mailpit (no auth) is replaced by a real provider.
 - **Web hardening:** a `report-to` endpoint for CSP violations, and per-IP rate limiting at the edge in
   addition to the per-account limits in Convex.
-- **Admin bootstrap:** manage roles in Clerk (organisation roles / `publicMetadata` in the JWT) with an
-  audit log, instead of a CLI mutation.
+- **Admin bootstrap:** manage roles in Clerk (organisation roles / `publicMetadata` in the JWT), still
+  written to the audit log, instead of a CLI mutation.
+- **Privacy:** a Clerk `user.deleted` webhook that erases or anonymises the user's row, listings and
+  messages (today a deleted Clerk account's data stays in Convex); a retention period for finished
+  loans and their messages; listing photos served through signed, expiring URLs instead of plain
+  storage URLs; and the audit log exported to append-only storage outside the app database.
 - **Observability:** ship Convex and n8n logs and metrics to one place; alert on `automationEvents` stuck
   in `retrying`, `sending` or `failed`, not only on n8n errors.
 - **Photos:** check the file's magic bytes in an action (or serve images through a resizing proxy)
