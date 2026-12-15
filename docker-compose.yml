@@ -37,7 +37,7 @@ services:
       start_period: 10s
 
   convex-dashboard:
-    image: ghcr.io/convex/convex-dashboard@sha256:50be3198ade5c010e4981e3c247645a79d01cfc8b2b386a312ce692b389f80af
+    image: ghcr.io/convex/convex-dashboard@sha256:876900280ce4d7d49d964208fb57de908c29662015c0527f992eac5b4fa66ada
     stop_grace_period: 10s
     stop_signal: SIGINT
     ports:
