@@ -16,7 +16,7 @@ name: lendloop
 
 services:
   convex:
-    image: ghcr.io/convex/convex-backend@sha256:2b4141b902e6557e4f238f0dd40d2cd5ab77f5094995d4d0339570a186549bf4
+    image: ghcr.io/convex/convex-backend@sha256:3f80ac31cae019a7bf7cd638bf4c2b046e3f0f1038fe673c1e7679c1a43577f7
     stop_grace_period: 10s
     stop_signal: SIGINT
     ports:
